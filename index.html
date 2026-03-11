@@ -102,6 +102,10 @@
           <h3 class="piano-roll-title">Trio Pitch Roll</h3>
           <div id="trio-roll-wrap" class="piano-roll-wrap"></div>
           <p class="hint">Click to set pitch per step (0-12). Right-click to erase.</p>
+          <div class="automation-section">
+            <div class="automation-section-title">Automation <button id="btn-clear-auto-trio">Clear</button></div>
+            <div id="trio-auto-timbre" class="automation-lane-wrap"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -131,6 +135,12 @@
           <h3 class="piano-roll-title">Singer Pitch Roll</h3>
           <div id="singer-roll-wrap" class="piano-roll-wrap"></div>
           <p class="hint">Click to set MIDI pitch per step (26-86). Right-click to erase.</p>
+          <div class="automation-section">
+            <div class="automation-section-title">Automation <button id="btn-clear-auto-singer">Clear</button></div>
+            <div id="singer-auto-shape" class="automation-lane-wrap"></div>
+            <div id="singer-auto-aspiration" class="automation-lane-wrap"></div>
+            <div id="singer-auto-velum" class="automation-lane-wrap"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -146,6 +156,10 @@
           <h3 class="piano-roll-title">Chord Sequence</h3>
           <div id="chords-roll-wrap" class="piano-roll-wrap"></div>
           <p class="hint">Click to set chord per step. Right-click to erase.</p>
+          <div class="automation-section">
+            <div class="automation-section-title">Automation <button id="btn-clear-auto-chords">Clear</button></div>
+            <div id="chords-auto-base" class="automation-lane-wrap"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -153,6 +167,10 @@
     <div id="panel-gesture" class="inst-panel">
       <div class="slider-row"><label>Tempo</label><input type="range" id="gesture-tempo" min="40" max="200" step="1" value="100"><output id="gesture-tempo-val">100 BPM</output></div>
       <p class="hint">Gesture shapes the vocal timing — a synth performing "Tom's Diner" in real-time.</p>
+      <div class="automation-section">
+        <div class="automation-section-title">Tempo Automation <button id="btn-clear-auto-gesture">Clear</button></div>
+        <div id="gesture-auto-tempo" class="automation-lane-wrap"></div>
+      </div>
     </div>
 
     <div id="panel-poke" class="inst-panel">

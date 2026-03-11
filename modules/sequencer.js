@@ -40,6 +40,26 @@ function createEmptyTracks(steps) {
   return tracks;
 }
 
+/** Default automation lane definitions per track. */
+const AUTOMATION_DEFS = {
+  trio:    ['timbre'],
+  singer:  ['shape', 'aspiration', 'velum'],
+  chords:  ['base'],
+  gesture: ['tempo'],
+  poke:    [],
+};
+
+function createEmptyAutomation(steps) {
+  const auto = {};
+  for (const track of TRACK_NAMES) {
+    auto[track] = {};
+    for (const param of (AUTOMATION_DEFS[track] || [])) {
+      auto[track][param] = []; // breakpoints: [{step, value}]
+    }
+  }
+  return auto;
+}
+
 class Sequencer {
   constructor() {
     this.nodes = {};          // AudioWorkletNode refs keyed by track name
@@ -61,6 +81,7 @@ class Sequencer {
       name,
       steps,
       tracks: createEmptyTracks(steps),
+      automation: createEmptyAutomation(steps),
     };
   }
 
@@ -91,6 +112,28 @@ class Sequencer {
 
   getDefaultStepData(track) {
     return DEFAULTS[track] === true ? true : { ...DEFAULTS[track] };
+  }
+
+  // --- Automation data -------------------------------------------------------
+
+  /** Get breakpoints for a track's parameter. */
+  getAutomation(track, param) {
+    return this.pattern.automation?.[track]?.[param] ?? [];
+  }
+
+  /** Set breakpoints for a track's parameter. */
+  setAutomation(track, param, breakpoints) {
+    if (!this.pattern.automation) this.pattern.automation = createEmptyAutomation(this.pattern.steps);
+    if (!this.pattern.automation[track]) this.pattern.automation[track] = {};
+    this.pattern.automation[track][param] = breakpoints;
+  }
+
+  /** Clear all automation for a track. */
+  clearTrackAutomation(track) {
+    if (!this.pattern.automation?.[track]) return;
+    for (const param in this.pattern.automation[track]) {
+      this.pattern.automation[track][param] = [];
+    }
   }
 
   // --- Clearing --------------------------------------------------------------
@@ -179,6 +222,7 @@ class Sequencer {
       name: this.pattern.name,
       steps: this.pattern.steps,
       tracks: this.pattern.tracks,
+      automation: this.pattern.automation ?? {},
     };
   }
 
@@ -188,6 +232,7 @@ class Sequencer {
       name: data.name ?? 'Imported',
       steps: data.steps ?? 16,
       tracks: { ...createEmptyTracks(data.steps ?? 16) },
+      automation: createEmptyAutomation(data.steps ?? 16),
     };
     // Overlay saved track data (guards against missing keys)
     for (const track of TRACK_NAMES) {
@@ -198,9 +243,21 @@ class Sequencer {
         }
       }
     }
+    // Overlay saved automation data
+    if (data.automation) {
+      for (const track of TRACK_NAMES) {
+        if (data.automation[track]) {
+          for (const param in data.automation[track]) {
+            if (this.pattern.automation[track]) {
+              this.pattern.automation[track][param] = data.automation[track][param] ?? [];
+            }
+          }
+        }
+      }
+    }
     this._trioGateOpen = false;
     return this.pattern;
   }
 }
 
-export { Sequencer, CHORDS };
+export { Sequencer, CHORDS, AUTOMATION_DEFS };

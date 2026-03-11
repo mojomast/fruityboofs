@@ -419,7 +419,7 @@ html, body {
 .inst-panel {
     display: none;
     padding: 1rem;
-    max-height: 500px;
+    max-height: 700px;
     overflow-y: auto;
 }
 .inst-panel.active { display: block; }
@@ -745,6 +745,47 @@ html, body {
     cursor: pointer;
     background: #1a1a2e;
     max-width: 100%;
+}
+
+/* ===== AUTOMATION LANES ===== */
+.automation-section {
+    margin-top: 0.75rem;
+}
+
+.automation-section-title {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 0.4rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.automation-section-title button {
+    background: var(--surface-2);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.4rem;
+    font-family: inherit;
+    font-size: 0.65rem;
+    cursor: pointer;
+    border-radius: 3px;
+}
+.automation-section-title button:hover { background: var(--border); }
+
+.automation-lane-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #0c0c18;
+    margin-bottom: 0.35rem;
+}
+
+.automation-lane-canvas {
+    display: block;
+    cursor: crosshair;
 }
 
 /* ===== RANGE INPUT STYLING ===== */

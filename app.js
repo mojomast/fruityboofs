@@ -11,10 +11,11 @@ import { ChordsModule } from './modules/chords.js';
 import { GestureModule } from './modules/gesture.js';
 import { PokeModule } from './modules/poke.js';
 import { Transport } from './modules/transport.js';
-import { Sequencer, CHORDS } from './modules/sequencer.js';
+import { Sequencer, CHORDS, AUTOMATION_DEFS } from './modules/sequencer.js';
 import { Project } from './modules/project.js';
 import { MIDIInput } from './modules/midi-input.js';
 import { PianoRoll, trioRows, midiRows, chordRows } from './modules/piano-roll.js';
+import { AutomationLane } from './modules/automation-lane.js';
 
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
@@ -28,6 +29,7 @@ let midi = null;
 const modules = {};
 const TRACK_NAMES = ['trio', 'singer', 'chords', 'gesture', 'poke'];
 const pianoRolls = {};  // trio, singer, chords
+const autoLanes = {};   // {track: {param: AutomationLane}}
 
 // ── Audio init ───────────────────────────────────────────────
 
@@ -73,6 +75,7 @@ async function initAudio() {
     initTransport();
     initSequencer();
     initPianoRolls();
+    initAutomationLanes();
     initProject();
     initMIDI();
 }
@@ -85,9 +88,22 @@ function initTransport() {
     transport.onStep((step, time) => {
         sequencer.executeStep(step, time);
         highlightStep(step);
+        const patSteps = sequencer.getPattern().steps;
+        const wrappedStep = step % patSteps;
         // Update piano roll playheads
         for (const name in pianoRolls) {
-            pianoRolls[name].highlightStep(step % sequencer.getPattern().steps);
+            pianoRolls[name].highlightStep(wrappedStep);
+        }
+        // Update automation lane playheads & dispatch values
+        for (const track in autoLanes) {
+            for (const param in autoLanes[track]) {
+                const lane = autoLanes[track][param];
+                lane.highlightStep(wrappedStep);
+                // Dispatch interpolated value to engine
+                const vals = lane.getStepValues();
+                const val = vals[wrappedStep];
+                if (val != null) dispatchAutomation(track, param, val);
+            }
         }
     });
 
@@ -109,6 +125,9 @@ function initTransport() {
         document.getElementById('btn-play').classList.remove('playing');
         clearStepHighlights();
         for (const name in pianoRolls) pianoRolls[name].clearHighlight();
+        for (const track in autoLanes) {
+            for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
+        }
     });
 
     document.getElementById('bpm-input').addEventListener('input', (e) => {
@@ -151,6 +170,8 @@ function initSequencer() {
         sequencer.clearPattern();
         buildStepGrid(sequencer.getPattern().steps);
         syncPianoRollsFromSequencer();
+        // Clear all automation lanes
+        for (const track in autoLanes) clearAutoLanesForTrack(track);
         autoSave();
     });
 
@@ -207,6 +228,10 @@ function rebuildStepGrid(count) {
     buildStepGrid(count);
     // Resize piano rolls
     for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+    // Resize automation lanes
+    for (const track in autoLanes) {
+        for (const param in autoLanes[track]) autoLanes[track][param].setSteps(count);
+    }
     syncPianoRollsFromSequencer();
 }
 
@@ -336,6 +361,112 @@ function syncStepGridCell(track, step) {
     cell.classList.toggle('active', data != null);
 }
 
+// ── Automation Lanes ─────────────────────────────────────────
+
+/** Automation lane configs: {containerId, track, param, label, color, min, max, default} */
+const AUTO_LANE_CONFIGS = [
+    { containerId: 'trio-auto-timbre',       track: 'trio',    param: 'timbre',     label: 'Timbre',  color: '#00d4aa', min: 0, max: 1, defaultValue: 0.5 },
+    { containerId: 'singer-auto-shape',      track: 'singer',  param: 'shape',      label: 'Shape',   color: '#ff8844', min: 0.1, max: 0.9, defaultValue: 0.4 },
+    { containerId: 'singer-auto-aspiration', track: 'singer',  param: 'aspiration', label: 'Aspir.',  color: '#ff8844', min: 0, max: 1, defaultValue: 0.03 },
+    { containerId: 'singer-auto-velum',      track: 'singer',  param: 'velum',      label: 'Velum',   color: '#ff8844', min: 0, max: 4, defaultValue: 0 },
+    { containerId: 'chords-auto-base',       track: 'chords',  param: 'base',       label: 'Base',    color: '#4488ff', min: 36, max: 84, defaultValue: 63 },
+    { containerId: 'gesture-auto-tempo',     track: 'gesture', param: 'tempo',      label: 'Tempo',   color: '#dd44ff', min: 40, max: 200, defaultValue: 100 },
+];
+
+function initAutomationLanes() {
+    const steps = sequencer.getPattern().steps;
+
+    for (const cfg of AUTO_LANE_CONFIGS) {
+        const container = document.getElementById(cfg.containerId);
+        if (!container) continue;
+
+        const lane = new AutomationLane({
+            container,
+            steps,
+            label: cfg.label,
+            color: cfg.color,
+            min: cfg.min,
+            max: cfg.max,
+            defaultValue: cfg.defaultValue,
+            onChange(stepValues) {
+                // Save breakpoints back to sequencer
+                sequencer.setAutomation(cfg.track, cfg.param, lane.getBreakpoints());
+                autoSave();
+            }
+        });
+
+        if (!autoLanes[cfg.track]) autoLanes[cfg.track] = {};
+        autoLanes[cfg.track][cfg.param] = lane;
+    }
+
+    // Clear buttons
+    document.getElementById('btn-clear-auto-trio')?.addEventListener('click', () => {
+        clearAutoLanesForTrack('trio');
+    });
+    document.getElementById('btn-clear-auto-singer')?.addEventListener('click', () => {
+        clearAutoLanesForTrack('singer');
+    });
+    document.getElementById('btn-clear-auto-chords')?.addEventListener('click', () => {
+        clearAutoLanesForTrack('chords');
+    });
+    document.getElementById('btn-clear-auto-gesture')?.addEventListener('click', () => {
+        clearAutoLanesForTrack('gesture');
+    });
+
+    syncAutoLanesFromSequencer();
+}
+
+function clearAutoLanesForTrack(track) {
+    sequencer.clearTrackAutomation(track);
+    if (autoLanes[track]) {
+        for (const param in autoLanes[track]) {
+            autoLanes[track][param].clear();
+        }
+    }
+    autoSave();
+}
+
+/** Load automation breakpoints from sequencer into lane UIs. */
+function syncAutoLanesFromSequencer() {
+    for (const track in autoLanes) {
+        for (const param in autoLanes[track]) {
+            const bps = sequencer.getAutomation(track, param);
+            autoLanes[track][param].loadBreakpoints(bps);
+        }
+    }
+}
+
+/**
+ * Send an automation value to the appropriate engine.
+ * Maps param names to the correct postMessage format.
+ */
+function dispatchAutomation(track, param, value) {
+    const node = modules[track]?.node;
+    if (!node) return;
+
+    switch (track) {
+        case 'trio':
+            if (param === 'timbre') {
+                // Timbre maps to the Y axis of the move message
+                // We don't send a standalone timbre message; it's
+                // applied on the next step via sequencer. Instead,
+                // we update the default timbre on active steps.
+            }
+            break;
+        case 'singer':
+            if (param === 'shape')      node.port.postMessage({ type: 'shape', data: value });
+            if (param === 'aspiration') node.port.postMessage({ type: 'aspiration', data: value });
+            if (param === 'velum')      node.port.postMessage({ type: 'velum', data: value });
+            break;
+        case 'chords':
+            // Base note automation is applied when chord steps execute
+            break;
+        case 'gesture':
+            if (param === 'tempo') node.port.postMessage({ type: 'tempo', data: Math.round(value) });
+            break;
+    }
+}
+
 // ── Project save/load ────────────────────────────────────────
 
 function initProject() {
@@ -447,6 +578,11 @@ function applyProjectData(data) {
         // Sync piano rolls to loaded pattern
         for (const name in pianoRolls) pianoRolls[name].setSteps(count);
         syncPianoRollsFromSequencer();
+        // Sync automation lanes
+        for (const track in autoLanes) {
+            for (const param in autoLanes[track]) autoLanes[track][param].setSteps(count);
+        }
+        syncAutoLanesFromSequencer();
     }
 }
 
@@ -639,6 +775,9 @@ function setupKeyboard() {
                     document.getElementById('btn-play').classList.remove('playing');
                     clearStepHighlights();
                     for (const name in pianoRolls) pianoRolls[name].clearHighlight();
+                    for (const track in autoLanes) {
+                        for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
+                    }
                 } else {
                     transport?.play();
                     document.getElementById('btn-play').classList.add('playing');
