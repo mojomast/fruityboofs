@@ -11,9 +11,10 @@ import { ChordsModule } from './modules/chords.js';
 import { GestureModule } from './modules/gesture.js';
 import { PokeModule } from './modules/poke.js';
 import { Transport } from './modules/transport.js';
-import { Sequencer } from './modules/sequencer.js';
+import { Sequencer, CHORDS } from './modules/sequencer.js';
 import { Project } from './modules/project.js';
 import { MIDIInput } from './modules/midi-input.js';
+import { PianoRoll, trioRows, midiRows, chordRows } from './modules/piano-roll.js';
 
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
@@ -26,6 +27,7 @@ let midi = null;
 
 const modules = {};
 const TRACK_NAMES = ['trio', 'singer', 'chords', 'gesture', 'poke'];
+const pianoRolls = {};  // trio, singer, chords
 
 // ── Audio init ───────────────────────────────────────────────
 
@@ -34,8 +36,16 @@ async function initAudio() {
     mixer = new Mixer(audioContext);
 
     const gains = {};
+    // Singer, Chords, and Gesture always produce sound from the moment
+    // their WASM loads.  Start them silent; the sequencer / UI will
+    // unmute them when the user actually triggers something.
+    const ALWAYS_ON = ['singer', 'chords', 'gesture'];
     for (const name of TRACK_NAMES) {
-        gains[name] = mixer.createChannel(name, 0.8);
+        gains[name] = mixer.createChannel(name, ALWAYS_ON.includes(name) ? 0 : 0.8);
+        if (ALWAYS_ON.includes(name)) {
+            mixer.channels[name].volume = 0.8;   // remember desired level
+            mixer.channels[name].muted = true;    // mark as muted
+        }
     }
 
     modules.trio    = new TrioModule(audioContext, gains.trio);
@@ -53,9 +63,16 @@ async function initAudio() {
         }
     }
 
+    // Sync mute button visuals for always-on engines
+    for (const name of ALWAYS_ON) {
+        const btn = document.querySelector(`.btn-mute[data-module="${name}"]`);
+        if (btn) btn.classList.add('muted');
+    }
+
     audioContext.resume();
     initTransport();
     initSequencer();
+    initPianoRolls();
     initProject();
     initMIDI();
 }
@@ -68,6 +85,10 @@ function initTransport() {
     transport.onStep((step, time) => {
         sequencer.executeStep(step, time);
         highlightStep(step);
+        // Update piano roll playheads
+        for (const name in pianoRolls) {
+            pianoRolls[name].highlightStep(step % sequencer.getPattern().steps);
+        }
     });
 
     transport.onPositionChange((pos) => {
@@ -87,6 +108,7 @@ function initTransport() {
         transport.stop();
         document.getElementById('btn-play').classList.remove('playing');
         clearStepHighlights();
+        for (const name in pianoRolls) pianoRolls[name].clearHighlight();
     });
 
     document.getElementById('bpm-input').addEventListener('input', (e) => {
@@ -128,6 +150,7 @@ function initSequencer() {
     document.getElementById('btn-clear-pattern').addEventListener('click', () => {
         sequencer.clearPattern();
         buildStepGrid(sequencer.getPattern().steps);
+        syncPianoRollsFromSequencer();
         autoSave();
     });
 
@@ -137,6 +160,7 @@ function initSequencer() {
             sequencer.setStepData('poke', i, Math.random() > 0.6 ? true : null);
         }
         buildStepGrid(steps);
+        syncPianoRollsFromSequencer();
         autoSave();
     });
 }
@@ -160,6 +184,8 @@ function buildStepGrid(stepCount) {
             cell.addEventListener('click', () => {
                 sequencer.toggleStep(track, i);
                 cell.classList.toggle('active');
+                // Sync piano roll when toggling via step grid
+                syncPianoRollsFromSequencer();
                 autoSave();
             });
 
@@ -179,6 +205,9 @@ function rebuildStepGrid(count) {
     }
     sequencer.setPattern(fresh);
     buildStepGrid(count);
+    // Resize piano rolls
+    for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+    syncPianoRollsFromSequencer();
 }
 
 function highlightStep(step) {
@@ -198,6 +227,113 @@ function clearStepHighlights() {
     document.querySelectorAll('.seq-step.current').forEach(el =>
         el.classList.remove('current')
     );
+}
+
+// ── Piano Rolls ──────────────────────────────────────────────
+
+function initPianoRolls() {
+    const steps = sequencer.getPattern().steps;
+    const cs = getComputedStyle(document.documentElement);
+    const trioColor   = cs.getPropertyValue('--trio-color').trim()   || '#00d4aa';
+    const singerColor = cs.getPropertyValue('--singer-color').trim() || '#ff8844';
+    const chordsColor = cs.getPropertyValue('--chords-color').trim() || '#4488ff';
+
+    // ── Trio: 13 pitch rows (0-12), maps to x: value/12 ──
+    pianoRolls.trio = new PianoRoll({
+        container: document.getElementById('trio-roll-wrap'),
+        rows: trioRows(),
+        steps,
+        color: trioColor,
+        onChange(step, value) {
+            if (value != null) {
+                const existing = sequencer.getStepData('trio', step);
+                const timbre = existing?.timbre ?? 0.5;
+                sequencer.setStepData('trio', step, { pitch: value / 12, timbre });
+            } else {
+                sequencer.setStepData('trio', step, null);
+            }
+            syncStepGridCell('trio', step);
+            autoSave();
+        }
+    });
+
+    // ── Singer: MIDI 26-86, we show a subset (2-octave window around middle) ──
+    pianoRolls.singer = new PianoRoll({
+        container: document.getElementById('singer-roll-wrap'),
+        rows: midiRows(36, 84),  // C2 to C6 — covers most useful range
+        steps,
+        color: singerColor,
+        onChange(step, value) {
+            if (value != null) {
+                sequencer.setStepData('singer', step, { pitch: value });
+            } else {
+                sequencer.setStepData('singer', step, null);
+            }
+            syncStepGridCell('singer', step);
+            autoSave();
+        }
+    });
+
+    // ── Chords: one row per chord name ──
+    pianoRolls.chords = new PianoRoll({
+        container: document.getElementById('chords-roll-wrap'),
+        rows: chordRows(CHORDS),
+        steps,
+        color: chordsColor,
+        onChange(step, value) {
+            if (value != null) {
+                sequencer.setStepData('chords', step, { chordIndex: value });
+            } else {
+                sequencer.setStepData('chords', step, null);
+            }
+            syncStepGridCell('chords', step);
+            autoSave();
+        }
+    });
+
+    // Load any existing pattern data into the rolls
+    syncPianoRollsFromSequencer();
+}
+
+/**
+ * Read current sequencer pattern data into the piano rolls.
+ * Call after pattern load / clear / import.
+ */
+function syncPianoRollsFromSequencer() {
+    if (!sequencer) return;
+    const pat = sequencer.getPattern();
+
+    // Trio: step data has {pitch: 0-1, timbre}, roll stores 0-12 integer
+    if (pianoRolls.trio) {
+        const arr = pat.tracks.trio.map(d => {
+            if (d == null) return null;
+            return Math.round(d.pitch * 12);
+        });
+        pianoRolls.trio.loadPattern(arr);
+    }
+
+    // Singer: step data has {pitch: MIDI}, roll stores raw MIDI
+    if (pianoRolls.singer) {
+        const arr = pat.tracks.singer.map(d => d?.pitch ?? null);
+        pianoRolls.singer.loadPattern(arr);
+    }
+
+    // Chords: step data has {chordIndex: N}, roll stores the index
+    if (pianoRolls.chords) {
+        const arr = pat.tracks.chords.map(d => d?.chordIndex ?? null);
+        pianoRolls.chords.loadPattern(arr);
+    }
+}
+
+/**
+ * Sync a single step-grid cell's visual (active/inactive) after a piano roll edit.
+ */
+function syncStepGridCell(track, step) {
+    const container = document.querySelector(`.seq-track-steps[data-track="${track}"]`);
+    const cell = container?.children[step];
+    if (!cell) return;
+    const data = sequencer.getStepData(track, step);
+    cell.classList.toggle('active', data != null);
 }
 
 // ── Project save/load ────────────────────────────────────────
@@ -308,6 +444,9 @@ function applyProjectData(data) {
         document.getElementById('step-count-select').value = count;
         if (transport) transport.setStepCount(count);
         buildStepGrid(count);
+        // Sync piano rolls to loaded pattern
+        for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+        syncPianoRollsFromSequencer();
     }
 }
 
@@ -499,6 +638,7 @@ function setupKeyboard() {
                     transport.stop();
                     document.getElementById('btn-play').classList.remove('playing');
                     clearStepHighlights();
+                    for (const name in pianoRolls) pianoRolls[name].clearHighlight();
                 } else {
                     transport?.play();
                     document.getElementById('btn-play').classList.add('playing');

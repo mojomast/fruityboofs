@@ -93,34 +93,61 @@
   <section id="instrument-panel">
 
     <div id="panel-trio" class="inst-panel active">
-      <canvas id="trio-canvas" class="trio-pad"></canvas>
-      <p class="hint">Touch &amp; drag to sing. X&nbsp;=&nbsp;pitch steps, Y&nbsp;=&nbsp;vocal shape.</p>
+      <div class="panel-split">
+        <div class="panel-left">
+          <canvas id="trio-canvas" class="trio-pad"></canvas>
+          <p class="hint">Touch &amp; drag to sing. X&nbsp;=&nbsp;pitch steps, Y&nbsp;=&nbsp;vocal shape.</p>
+        </div>
+        <div class="panel-right">
+          <h3 class="piano-roll-title">Trio Pitch Roll</h3>
+          <div id="trio-roll-wrap" class="piano-roll-wrap"></div>
+          <p class="hint">Click to set pitch per step (0-12). Right-click to erase.</p>
+        </div>
+      </div>
     </div>
 
     <div id="panel-singer" class="inst-panel">
-      <div class="singer-glottal">
-        <div class="slider-row"><label>Pitch</label><input type="range" id="singer-pitch" min="26" max="86" step="1" value="65"><output id="singer-pitch-val">65</output></div>
-        <div class="slider-row"><label>Shape</label><input type="range" id="singer-shape" min="0.1" max="0.9" step="0.001" value="0.4"><output id="singer-shape-val">0.4</output></div>
-        <div class="slider-row"><label>Aspiration</label><input type="range" id="singer-aspiration" min="0" max="1" step="0.001" value="0.03"><output id="singer-aspiration-val">0.03</output></div>
-        <div class="slider-row"><label>Noise Floor</label><input type="range" id="singer-noisefloor" min="0" max="1" step="0.001" value="0.01"><output id="singer-noisefloor-val">0.01</output></div>
-        <div class="slider-row"><label>Velum</label><input type="range" id="singer-velum" min="0" max="4" step="0.001" value="0.0"><output id="singer-velum-val">0.0</output></div>
-        <div class="slider-row"><label>Length</label><input type="range" id="singer-length" min="8" max="25" step="0.1" value="13.0"><output id="singer-length-val">13.0</output></div>
-      </div>
-      <div class="singer-regions"><h3>Vocal Tract Regions</h3><div id="region-sliders"></div></div>
-      <div class="singer-presets">
-        <h3>Presets</h3>
-        <div id="singer-preset-btns"></div>
-        <details><summary>Import / Export</summary>
-          <textarea id="singer-json" rows="4" placeholder="Paste JSON preset here..."></textarea>
-          <div class="btn-row"><button id="singer-export">Export</button><button id="singer-import">Import</button></div>
-        </details>
+      <div class="panel-split">
+        <div class="panel-left">
+          <div class="singer-glottal">
+            <div class="slider-row"><label>Pitch</label><input type="range" id="singer-pitch" min="26" max="86" step="1" value="65"><output id="singer-pitch-val">65</output></div>
+            <div class="slider-row"><label>Shape</label><input type="range" id="singer-shape" min="0.1" max="0.9" step="0.001" value="0.4"><output id="singer-shape-val">0.4</output></div>
+            <div class="slider-row"><label>Aspiration</label><input type="range" id="singer-aspiration" min="0" max="1" step="0.001" value="0.03"><output id="singer-aspiration-val">0.03</output></div>
+            <div class="slider-row"><label>Noise Floor</label><input type="range" id="singer-noisefloor" min="0" max="1" step="0.001" value="0.01"><output id="singer-noisefloor-val">0.01</output></div>
+            <div class="slider-row"><label>Velum</label><input type="range" id="singer-velum" min="0" max="4" step="0.001" value="0.0"><output id="singer-velum-val">0.0</output></div>
+            <div class="slider-row"><label>Length</label><input type="range" id="singer-length" min="8" max="25" step="0.1" value="13.0"><output id="singer-length-val">13.0</output></div>
+          </div>
+          <div class="singer-regions"><h3>Vocal Tract Regions</h3><div id="region-sliders"></div></div>
+          <div class="singer-presets">
+            <h3>Presets</h3>
+            <div id="singer-preset-btns"></div>
+            <details><summary>Import / Export</summary>
+              <textarea id="singer-json" rows="4" placeholder="Paste JSON preset here..."></textarea>
+              <div class="btn-row"><button id="singer-export">Export</button><button id="singer-import">Import</button></div>
+            </details>
+          </div>
+        </div>
+        <div class="panel-right">
+          <h3 class="piano-roll-title">Singer Pitch Roll</h3>
+          <div id="singer-roll-wrap" class="piano-roll-wrap"></div>
+          <p class="hint">Click to set MIDI pitch per step (26-86). Right-click to erase.</p>
+        </div>
       </div>
     </div>
 
     <div id="panel-chords" class="inst-panel">
-      <div class="slider-row"><label>Base Note</label><input type="range" id="chords-base" min="36" max="84" step="1" value="63"><output id="chords-base-val">63</output></div>
-      <div id="chord-grid" class="chord-grid"></div>
-      <p class="hint">Click chords to change the 4-voice harmony. Adjust base note to transpose.</p>
+      <div class="panel-split">
+        <div class="panel-left">
+          <div class="slider-row"><label>Base Note</label><input type="range" id="chords-base" min="36" max="84" step="1" value="63"><output id="chords-base-val">63</output></div>
+          <div id="chord-grid" class="chord-grid"></div>
+          <p class="hint">Click chords to change the 4-voice harmony. Adjust base note to transpose.</p>
+        </div>
+        <div class="panel-right">
+          <h3 class="piano-roll-title">Chord Sequence</h3>
+          <div id="chords-roll-wrap" class="piano-roll-wrap"></div>
+          <p class="hint">Click to set chord per step. Right-click to erase.</p>
+        </div>
+      </div>
     </div>
 
     <div id="panel-gesture" class="inst-panel">

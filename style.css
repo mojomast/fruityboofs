@@ -419,10 +419,62 @@ html, body {
 .inst-panel {
     display: none;
     padding: 1rem;
-    max-height: 450px;
+    max-height: 500px;
     overflow-y: auto;
 }
 .inst-panel.active { display: block; }
+
+/* ===== PIANO ROLL ===== */
+.panel-split {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+}
+
+.panel-left {
+    flex: 0 0 auto;
+    min-width: 250px;
+    max-width: 400px;
+}
+
+.panel-right {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.piano-roll-title {
+    font-size: 0.8rem;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 0.4rem;
+}
+
+.piano-roll-wrap {
+    overflow-x: auto;
+    overflow-y: auto;
+    max-height: 380px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #0c0c18;
+}
+
+.piano-roll-canvas {
+    display: block;
+    cursor: crosshair;
+    image-rendering: pixelated;
+}
+
+@media (max-width: 900px) {
+    .panel-split {
+        flex-direction: column;
+    }
+    .panel-left {
+        max-width: 100%;
+        width: 100%;
+    }
+}
 
 /* ===== SAVE/LOAD DIALOG ===== */
 .dialog {
