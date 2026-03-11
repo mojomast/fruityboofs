@@ -40,9 +40,10 @@ If accessing over the network (e.g. Tailscale), you **must** use `serve.py` (HTT
 ## Features
 
 ### Step Sequencer
-- 5 track rows (Trio, Singer, Chords, Gesture, Poke) with 16/32/64 step grid
+- 5 core track rows (Trio, Singer, Chords, Gesture, Poke) with 16/32/64 step grid
+- **Unlimited dynamic tracks** -- spawn new instances of any engine via "+ Add Track"
 - Click cells to toggle steps on/off
-- Per-track Mute, Solo, and Volume controls
+- Per-track Mute, Solo, and Volume controls with VU meters
 - Visual playhead highlighting during playback
 - Clear pattern and randomize buttons for quick creation
 
@@ -51,6 +52,7 @@ Each pitched instrument has a canvas-based piano roll for per-step note editing:
 - **Trio Pitch Roll** -- 13 rows (pitch steps 0-12). Click to place/erase notes. Drag to paint runs.
 - **Singer Pitch Roll** -- MIDI notes C2-C6 (36-84). Black/white key shading. Sets pitch per step.
 - **Chord Sequence Roll** -- One row per chord voicing (I, ii, IV, V, vi, Oct variants). Sets chord per step.
+- **Spawned track rolls** -- Dynamic tracks get their own collapsible piano rolls matching their engine type.
 
 Piano roll controls:
 - **Left-click** a cell to place a note
@@ -59,6 +61,38 @@ Piano roll controls:
 - **Drag** across cells to paint multiple notes
 - Playhead column highlights during playback
 - Edits sync bidirectionally with the step grid at the top
+
+### Automation Lanes
+Breakpoint envelope editors for per-step parameter control:
+- **Trio** -- Timbre, Pitch
+- **Singer** -- Shape, Aspiration, Velum, Noise Floor, Tract Length
+- **Chords** -- Base Note
+- **Gesture** -- Tempo
+- Spawned tracks get their own collapsible automation lanes
+- Click to add breakpoints, drag to move, right-click to delete
+- Linear interpolation between breakpoints, dispatched to engines in real-time
+
+### Song Arrangement
+- Timeline of pattern clips for full song structures
+- Add patterns, set repeat counts, drag to reorder
+- Arrangement playback mode -- plays through clips sequentially
+- Saved/loaded with project data
+
+### Waveform / Spectrum Visualizer
+- Master bus waveform and frequency spectrum display
+- Toggle between modes with a single click
+- HiDPI canvas rendering
+
+### Undo / Redo
+- Full undo/redo history (50 entries) for step and automation edits
+- Keyboard shortcuts: Ctrl+Z (undo), Ctrl+Shift+Z / Ctrl+Y (redo)
+- Toolbar buttons in the sequencer bar
+
+### Instrument Panel Sharing
+- Click a spawned track's name to control it with the parent engine's panel
+- XY pad, sliders, chord grid all re-target to the selected track
+- MIDI input follows the selected target
+- Visual "Controlling: Track N" badge on the panel
 
 ### Transport
 - Master BPM control (40-200), synced to Gesture module
@@ -84,6 +118,8 @@ Piano roll controls:
 | Space | Play / Stop |
 | 1-5 | Switch instrument tab |
 | Ctrl+S | Quick save |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z / Ctrl+Y | Redo |
 
 ## The 5 Engines
 
@@ -124,6 +160,11 @@ soundussy/
     midi-input.js           # Web MIDI API routing
     mixer.js                # GainNode routing (master + per-channel)
     piano-roll.js           # Reusable canvas piano roll component
+    automation-lane.js      # Breakpoint envelope editor
+    track-spawner.js        # Factory for spawning additional instrument instances
+    visualizer.js           # Waveform/spectrum master bus display
+    undo.js                 # Undo/redo history manager
+    arrangement.js          # Song arrangement timeline of pattern clips
     trio.js                 # XY pad + TrioWorkletNode
     singer.js               # Slider UI + presets + SingerWorkletNode
     chords.js               # Chord grid + VocalChordsWorkletNode

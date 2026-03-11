@@ -27,13 +27,20 @@ export class MIDIInput {
   }
 
   setTarget(name) {
+    // Accept both original names and spawned track IDs (e.g. 'singer_1')
     const valid = ['trio', 'singer', 'chords', 'gesture', 'poke'];
-    if (!valid.includes(name)) throw new Error(`Unknown target: ${name}`);
+    const baseType = name.replace(/_\d+$/, '');
+    if (!valid.includes(name) && !valid.includes(baseType)) {
+      throw new Error(`Unknown target: ${name}`);
+    }
     this._target = name;
-    if (name === 'chords') this._chordVoices = [];
+    // Map spawned track IDs to their base engine type for routing logic
+    this._targetType = valid.includes(name) ? name : baseType;
+    if (this._targetType === 'chords') this._chordVoices = [];
   }
 
   getTarget() { return this._target; }
+  getTargetType() { return this._targetType ?? this._target; }
 
   setModuleNodes(nodes) { this._nodes = nodes; }
 
@@ -85,8 +92,9 @@ export class MIDIInput {
   _noteOn(note, velocity) {
     const node = this._nodes[this._target];
     if (!node) return;
+    const type = this._targetType ?? this._target;
 
-    switch (this._target) {
+    switch (type) {
       case 'trio': {
         const x = Math.min(note, 12) / 12;
         const y = velocity / 127;
@@ -115,8 +123,9 @@ export class MIDIInput {
   _noteOff(note) {
     const node = this._nodes[this._target];
     if (!node) return;
+    const type = this._targetType ?? this._target;
 
-    switch (this._target) {
+    switch (type) {
       case 'trio':
         node.off();
         break;
@@ -137,8 +146,9 @@ export class MIDIInput {
     const node = this._nodes[this._target];
     if (!node) return;
     const norm = value / 127;
+    const type = this._targetType ?? this._target;
 
-    switch (this._target) {
+    switch (type) {
       case 'trio':
         if (controller === 1) node.move(null, norm);
         break;
@@ -152,8 +162,9 @@ export class MIDIInput {
   }
 
   _pitchBend(value) {
-    if (this._target !== 'gesture') return;
-    const node = this._nodes.gesture;
+    const type = this._targetType ?? this._target;
+    if (type !== 'gesture') return;
+    const node = this._nodes[this._target];
     if (!node) return;
     // Center 8192 -> 120 bpm, full range 60-180 bpm
     const bpm = 60 + ((value / 16383) * 120);

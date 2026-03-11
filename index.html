@@ -50,6 +50,12 @@
     </div>
   </header>
 
+  <!-- Visualizer -->
+  <div id="visualizer-bar">
+    <div id="visualizer-container"></div>
+    <button id="btn-viz-mode" title="Toggle waveform/spectrum">Wave</button>
+  </div>
+
   <!-- Step Sequencer -->
   <section id="sequencer-section">
     <div id="sequencer-toolbar">
@@ -60,6 +66,8 @@
         <button id="btn-del-pattern" title="Delete current pattern">Del</button>
       </div>
       <div id="sequencer-actions">
+        <button id="btn-undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+        <button id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
         <button id="btn-clear-pattern" title="Clear all steps">Clear</button>
         <button id="btn-randomize" title="Randomize poke pattern">Random Poke</button>
       </div>
@@ -101,6 +109,16 @@
     </div>
   </section>
 
+  <!-- Song Arrangement -->
+  <section id="arrangement-section">
+    <div class="section-title">
+      Arrangement
+      <button id="btn-arr-clear" title="Clear arrangement">Clear</button>
+      <button id="btn-arr-play" title="Play arrangement">Play Arr.</button>
+    </div>
+    <div id="arrangement-container"></div>
+  </section>
+
   <!-- Instrument Tabs -->
   <nav id="instrument-tabs">
     <button class="inst-tab active" data-instrument="trio" id="tab-trio">Trio</button>
@@ -126,6 +144,7 @@
           <div class="automation-section">
             <div class="automation-section-title">Automation <button id="btn-clear-auto-trio">Clear</button></div>
             <div id="trio-auto-timbre" class="automation-lane-wrap"></div>
+            <div id="trio-auto-pitch" class="automation-lane-wrap"></div>
           </div>
         </div>
       </div>
@@ -161,6 +180,8 @@
             <div id="singer-auto-shape" class="automation-lane-wrap"></div>
             <div id="singer-auto-aspiration" class="automation-lane-wrap"></div>
             <div id="singer-auto-velum" class="automation-lane-wrap"></div>
+            <div id="singer-auto-noisefloor" class="automation-lane-wrap"></div>
+            <div id="singer-auto-length" class="automation-lane-wrap"></div>
           </div>
         </div>
       </div>

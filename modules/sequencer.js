@@ -52,8 +52,8 @@ function createEmptyTracks(steps) {
 
 /** Default automation lane definitions per track. */
 const AUTOMATION_DEFS = {
-  trio:    ['timbre'],
-  singer:  ['shape', 'aspiration', 'velum'],
+  trio:    ['timbre', 'pitch'],
+  singer:  ['shape', 'aspiration', 'velum', 'noise_floor', 'length'],
   chords:  ['base'],
   gesture: ['tempo'],
   poke:    [],

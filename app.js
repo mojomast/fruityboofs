@@ -18,6 +18,9 @@ import { PianoRoll, trioRows, midiRows, chordRows } from './modules/piano-roll.j
 import { AutomationLane } from './modules/automation-lane.js';
 import { GestureMelodyEditor } from './modules/gesture-melody.js';
 import { TrackSpawner, ALWAYS_ON_TYPES } from './modules/track-spawner.js';
+import { Visualizer } from './modules/visualizer.js';
+import { UndoManager } from './modules/undo.js';
+import { ArrangementView } from './modules/arrangement.js';
 
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
@@ -35,7 +38,13 @@ const pianoRolls = {};  // trio, singer, chords
 const autoLanes = {};   // {track: {param: AutomationLane}}
 let gestureMelodyEditor = null;
 let trackSpawner = null;
+let visualizer = null;
+let undoManager = null;
+let arrangementView = null;
 const spawnedTracks = {}; // trackId -> { trackId, node, gainNode, engineType, isAlwaysOn }
+const spawnedPianoRolls = {}; // trackId -> PianoRoll
+const spawnedAutoLanes = {}; // trackId -> {param: AutomationLane}
+let activeTrackTarget = {}; // engineType -> trackId|null (null = original)
 
 // ── Audio init ───────────────────────────────────────────────
 
@@ -87,6 +96,9 @@ async function initAudio() {
     initMIDI();
     startVuMeters();
     initTrackSpawner();
+    initVisualizer();
+    initUndoManager();
+    initArrangement();
 }
 
 // ── Transport ────────────────────────────────────────────────
@@ -102,6 +114,9 @@ function initTransport() {
         // Update piano roll playheads
         for (const name in pianoRolls) {
             pianoRolls[name].highlightStep(wrappedStep);
+        }
+        for (const trackId in spawnedPianoRolls) {
+            spawnedPianoRolls[trackId].highlightStep(wrappedStep);
         }
         // Update automation lane playheads & dispatch values
         for (const track in autoLanes) {
@@ -161,6 +176,7 @@ function initTransport() {
         document.getElementById('btn-pause').classList.remove('paused');
         clearStepHighlights();
         for (const name in pianoRolls) pianoRolls[name].clearHighlight();
+        for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].clearHighlight();
         for (const track in autoLanes) {
             for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
         }
@@ -235,6 +251,10 @@ function initSequencer() {
         syncPianoRollsFromSequencer();
         autoSave();
     });
+
+    // Undo/Redo buttons
+    document.getElementById('btn-undo')?.addEventListener('click', performUndo);
+    document.getElementById('btn-redo')?.addEventListener('click', performRedo);
 
     initPatternBar();
 }
@@ -316,6 +336,7 @@ function rebuildStepGrid(count) {
     buildStepGrid(count);
     // Resize piano rolls
     for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+    for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].setSteps(count);
     // Resize automation lanes
     for (const track in autoLanes) {
         for (const param in autoLanes[track]) autoLanes[track][param].setSteps(count);
@@ -408,6 +429,9 @@ function refreshPatternSlots() {
         });
         container.appendChild(btn);
     });
+
+    // Keep arrangement view in sync
+    if (arrangementView) arrangementView.updatePatterns(patterns);
 }
 
 /** After switching patterns, rebuild everything to reflect the new current pattern. */
@@ -419,6 +443,7 @@ function switchToCurrentPattern() {
     buildStepGrid(count);
     // Resize and sync piano rolls
     for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+    for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].setSteps(count);
     syncPianoRollsFromSequencer();
     // Resize and sync automation lanes
     for (const track in autoLanes) {
@@ -522,6 +547,12 @@ function syncPianoRollsFromSequencer() {
         const arr = pat.tracks.chords.map(d => d?.chordIndex ?? null);
         pianoRolls.chords.loadPattern(arr);
     }
+
+    // Spawned tracks
+    for (const trackId in spawnedPianoRolls) {
+        const engineType = spawnedTracks[trackId]?.engineType;
+        if (engineType) _syncSpawnedPianoRoll(trackId, engineType);
+    }
 }
 
 /**
@@ -533,6 +564,169 @@ function syncStepGridCell(track, step) {
     if (!cell) return;
     const data = sequencer.getStepData(track, step);
     cell.classList.toggle('active', data != null);
+}
+
+// ── Piano Rolls & Automation for Spawned Tracks ──────────────
+
+/**
+ * Create a piano roll for a dynamically spawned track.
+ * Returns the PianoRoll instance, or null if the engine type doesn't use one.
+ */
+function createSpawnedPianoRoll(trackId, engineType, container) {
+    const steps = sequencer.getPattern().steps;
+    const cs = getComputedStyle(document.documentElement);
+    const colorMap = {
+        trio: cs.getPropertyValue('--trio-color').trim() || '#00d4aa',
+        singer: cs.getPropertyValue('--singer-color').trim() || '#ff8844',
+        chords: cs.getPropertyValue('--chords-color').trim() || '#4488ff',
+    };
+    const color = colorMap[engineType];
+    if (!color) return null; // gesture, poke don't get piano rolls
+
+    let rows, onChange;
+    switch (engineType) {
+        case 'trio':
+            rows = trioRows();
+            onChange = (step, value) => {
+                if (value != null) {
+                    const existing = sequencer.getStepData(trackId, step);
+                    const timbre = existing?.timbre ?? 0.5;
+                    sequencer.setStepData(trackId, step, { pitch: value / 12, timbre });
+                } else {
+                    sequencer.setStepData(trackId, step, null);
+                }
+                syncStepGridCell(trackId, step);
+                autoSave();
+            };
+            break;
+        case 'singer':
+            rows = midiRows(36, 84);
+            onChange = (step, value) => {
+                if (value != null) {
+                    sequencer.setStepData(trackId, step, { pitch: value });
+                } else {
+                    sequencer.setStepData(trackId, step, null);
+                }
+                syncStepGridCell(trackId, step);
+                autoSave();
+            };
+            break;
+        case 'chords':
+            rows = chordRows(CHORDS);
+            onChange = (step, value) => {
+                if (value != null) {
+                    sequencer.setStepData(trackId, step, { chordIndex: value });
+                } else {
+                    sequencer.setStepData(trackId, step, null);
+                }
+                syncStepGridCell(trackId, step);
+                autoSave();
+            };
+            break;
+        default:
+            return null;
+    }
+
+    const roll = new PianoRoll({ container, rows, steps, color, onChange });
+    spawnedPianoRolls[trackId] = roll;
+    _syncSpawnedPianoRoll(trackId, engineType);
+    return roll;
+}
+
+/**
+ * Create automation lanes for a dynamically spawned track.
+ * Returns object of {param: AutomationLane}, or empty object if none apply.
+ */
+function createSpawnedAutoLanes(trackId, engineType, container) {
+    const steps = sequencer.getPattern().steps;
+    const cs = getComputedStyle(document.documentElement);
+    const colorMap = {
+        trio: cs.getPropertyValue('--trio-color').trim() || '#00d4aa',
+        singer: cs.getPropertyValue('--singer-color').trim() || '#ff8844',
+        chords: cs.getPropertyValue('--chords-color').trim() || '#4488ff',
+        gesture: cs.getPropertyValue('--gesture-color').trim() || '#dd44ff',
+    };
+    const color = colorMap[engineType];
+
+    const laneDefs = {
+        trio:    [{ param: 'timbre', label: 'Timbre', min: 0, max: 1, defaultValue: 0.5 }],
+        singer:  [
+            { param: 'shape', label: 'Shape', min: 0.1, max: 0.9, defaultValue: 0.4 },
+            { param: 'aspiration', label: 'Aspir.', min: 0, max: 1, defaultValue: 0.03 },
+            { param: 'velum', label: 'Velum', min: 0, max: 4, defaultValue: 0 },
+        ],
+        chords:  [{ param: 'base', label: 'Base', min: 36, max: 84, defaultValue: 63 }],
+        gesture: [{ param: 'tempo', label: 'Tempo', min: 40, max: 200, defaultValue: 100 }],
+    };
+
+    const defs = laneDefs[engineType];
+    if (!defs || !color) return {};
+
+    const lanes = {};
+    for (const def of defs) {
+        const wrap = document.createElement('div');
+        wrap.className = 'automation-lane-wrap';
+        container.appendChild(wrap);
+
+        const lane = new AutomationLane({
+            container: wrap,
+            steps,
+            label: def.label,
+            color,
+            min: def.min,
+            max: def.max,
+            defaultValue: def.defaultValue,
+            onChange(stepValues) {
+                sequencer.setAutomation(trackId, def.param, lane.getBreakpoints());
+                autoSave();
+            }
+        });
+
+        lanes[def.param] = lane;
+
+        // Load existing breakpoints
+        const bps = sequencer.getAutomation(trackId, def.param);
+        lane.loadBreakpoints(bps);
+    }
+
+    spawnedAutoLanes[trackId] = lanes;
+    // Also register in autoLanes so transport loop dispatches them
+    autoLanes[trackId] = lanes;
+    return lanes;
+}
+
+/** Sync a spawned track's piano roll from sequencer data. */
+function _syncSpawnedPianoRoll(trackId, engineType) {
+    const roll = spawnedPianoRolls[trackId];
+    if (!roll) return;
+    const pat = sequencer.getPattern();
+    const trackData = pat.tracks[trackId];
+    if (!trackData) return;
+
+    switch (engineType) {
+        case 'trio': {
+            const arr = trackData.map(d => d == null ? null : Math.round(d.pitch * 12));
+            roll.loadPattern(arr);
+            break;
+        }
+        case 'singer': {
+            const arr = trackData.map(d => d?.pitch ?? null);
+            roll.loadPattern(arr);
+            break;
+        }
+        case 'chords': {
+            const arr = trackData.map(d => d?.chordIndex ?? null);
+            roll.loadPattern(arr);
+            break;
+        }
+    }
+}
+
+/** Remove piano roll and automation lanes for a spawned track. */
+function cleanupSpawnedEditors(trackId) {
+    delete spawnedPianoRolls[trackId];
+    delete spawnedAutoLanes[trackId];
+    delete autoLanes[trackId];
 }
 
 // ── Gesture Melody Editor ────────────────────────────────────
@@ -591,12 +785,15 @@ function initGestureMelodyEditor() {
 
 /** Automation lane configs: {containerId, track, param, label, color, min, max, default} */
 const AUTO_LANE_CONFIGS = [
-    { containerId: 'trio-auto-timbre',       track: 'trio',    param: 'timbre',     label: 'Timbre',  color: '#00d4aa', min: 0, max: 1, defaultValue: 0.5 },
-    { containerId: 'singer-auto-shape',      track: 'singer',  param: 'shape',      label: 'Shape',   color: '#ff8844', min: 0.1, max: 0.9, defaultValue: 0.4 },
-    { containerId: 'singer-auto-aspiration', track: 'singer',  param: 'aspiration', label: 'Aspir.',  color: '#ff8844', min: 0, max: 1, defaultValue: 0.03 },
-    { containerId: 'singer-auto-velum',      track: 'singer',  param: 'velum',      label: 'Velum',   color: '#ff8844', min: 0, max: 4, defaultValue: 0 },
-    { containerId: 'chords-auto-base',       track: 'chords',  param: 'base',       label: 'Base',    color: '#4488ff', min: 36, max: 84, defaultValue: 63 },
-    { containerId: 'gesture-auto-tempo',     track: 'gesture', param: 'tempo',      label: 'Tempo',   color: '#dd44ff', min: 40, max: 200, defaultValue: 100 },
+    { containerId: 'trio-auto-timbre',       track: 'trio',    param: 'timbre',      label: 'Timbre',  color: '#00d4aa', min: 0, max: 1, defaultValue: 0.5 },
+    { containerId: 'trio-auto-pitch',        track: 'trio',    param: 'pitch',       label: 'Pitch',   color: '#00d4aa', min: 0, max: 1, defaultValue: 0.5 },
+    { containerId: 'singer-auto-shape',      track: 'singer',  param: 'shape',       label: 'Shape',   color: '#ff8844', min: 0.1, max: 0.9, defaultValue: 0.4 },
+    { containerId: 'singer-auto-aspiration', track: 'singer',  param: 'aspiration',  label: 'Aspir.',  color: '#ff8844', min: 0, max: 1, defaultValue: 0.03 },
+    { containerId: 'singer-auto-velum',      track: 'singer',  param: 'velum',       label: 'Velum',   color: '#ff8844', min: 0, max: 4, defaultValue: 0 },
+    { containerId: 'singer-auto-noisefloor', track: 'singer',  param: 'noise_floor', label: 'Noise',   color: '#ff8844', min: 0, max: 1, defaultValue: 0.01 },
+    { containerId: 'singer-auto-length',     track: 'singer',  param: 'length',      label: 'Length',  color: '#ff8844', min: 8, max: 25, defaultValue: 13 },
+    { containerId: 'chords-auto-base',       track: 'chords',  param: 'base',        label: 'Base',    color: '#4488ff', min: 36, max: 84, defaultValue: 63 },
+    { containerId: 'gesture-auto-tempo',     track: 'gesture', param: 'tempo',       label: 'Tempo',   color: '#dd44ff', min: 40, max: 200, defaultValue: 100 },
 ];
 
 function initAutomationLanes() {
@@ -667,22 +864,33 @@ function syncAutoLanesFromSequencer() {
  * Maps param names to the correct postMessage format.
  */
 function dispatchAutomation(track, param, value) {
-    const node = modules[track]?.node;
+    // Check original modules first, then spawned tracks
+    let node = modules[track]?.node;
+    if (!node && spawnedTracks[track]) {
+        node = spawnedTracks[track].node;
+    }
     if (!node) return;
 
-    switch (track) {
+    // Determine engine type (original tracks use track name, spawned tracks look up type)
+    const engineType = spawnedTracks[track]?.engineType ?? track;
+
+    switch (engineType) {
         case 'trio':
             if (param === 'timbre') {
                 // Timbre maps to the Y axis of the move message
-                // We don't send a standalone timbre message; it's
-                // applied on the next step via sequencer. Instead,
-                // we update the default timbre on active steps.
+                // Applied when step executes via sequencer
+            }
+            if (param === 'pitch') {
+                // Per-step pitch automation: send move with current pitch value
+                node.port.postMessage({ type: 'move', x: value, y: 0.5 });
             }
             break;
         case 'singer':
-            if (param === 'shape')      node.port.postMessage({ type: 'shape', data: value });
-            if (param === 'aspiration') node.port.postMessage({ type: 'aspiration', data: value });
-            if (param === 'velum')      node.port.postMessage({ type: 'velum', data: value });
+            if (param === 'shape')       node.port.postMessage({ type: 'shape', data: value });
+            if (param === 'aspiration')  node.port.postMessage({ type: 'aspiration', data: value });
+            if (param === 'velum')       node.port.postMessage({ type: 'velum', data: value });
+            if (param === 'noise_floor') node.port.postMessage({ type: 'noise_floor', data: value });
+            if (param === 'length')      node.port.postMessage({ type: 'length', data: value });
             break;
         case 'chords':
             // Base note automation is applied when chord steps execute
@@ -761,6 +969,11 @@ function syncProjectState() {
     if (modules.gesture) {
         project.data.gestureMelody = modules.gesture.getMelody();
     }
+
+    // Sync arrangement
+    if (arrangementView) {
+        project.data.arrangement = arrangementView.getArrangement();
+    }
 }
 
 function applyProjectData(data) {
@@ -821,6 +1034,11 @@ function applyProjectData(data) {
     // Restore dynamic tracks (async, fire-and-forget)
     if (data.dynamicTracks?.length > 0 && trackSpawner) {
         _restoreDynamicTracks(data);
+    }
+
+    // Restore arrangement
+    if (data.arrangement && arrangementView) {
+        arrangementView.setArrangement(data.arrangement);
     }
 }
 
@@ -887,6 +1105,7 @@ function autoSave() {
     if (!project) return;
     syncProjectState();
     project.autoSave();
+    pushUndoState();
 }
 
 // ── Save/Load Dialog ─────────────────────────────────────────
@@ -1042,6 +1261,74 @@ function startVuMeters() {
     requestAnimationFrame(tick);
 }
 
+// ── Instrument Panel Sharing ─────────────────────────────────
+
+/**
+ * Select which track a parent instrument panel controls.
+ * @param {string} engineType - 'trio','singer','chords','gesture','poke'
+ * @param {string|null} trackId - spawned track ID, or null for original
+ */
+function selectPanelTarget(engineType, trackId) {
+    activeTrackTarget[engineType] = trackId;
+    const node = trackId ? spawnedTracks[trackId]?.node : modules[engineType]?.node;
+    if (!node) return;
+
+    // Rewire the module's node reference so panel controls affect the targeted track
+    // We store the original node and swap back when deselected
+    if (!modules[engineType]._originalNode) {
+        modules[engineType]._originalNode = modules[engineType].node;
+    }
+    if (trackId) {
+        modules[engineType].node = node;
+    } else {
+        modules[engineType].node = modules[engineType]._originalNode;
+    }
+
+    // Update MIDI routing to point at this node
+    if (midi) {
+        const nodeMap = {};
+        for (const name of TRACK_NAMES) {
+            const tgt = activeTrackTarget[name];
+            if (tgt && spawnedTracks[tgt]) {
+                nodeMap[name] = spawnedTracks[tgt].node;
+            } else {
+                nodeMap[name] = modules[name]?._originalNode ?? modules[name]?.node;
+            }
+        }
+        midi.setModuleNodes(nodeMap);
+    }
+
+    // Update the panel header to show which track is targeted
+    const panelEl = document.getElementById(`panel-${engineType}`);
+    let badge = panelEl?.querySelector('.panel-target-badge');
+    if (!badge && panelEl) {
+        badge = document.createElement('span');
+        badge.className = 'panel-target-badge';
+        panelEl.insertBefore(badge, panelEl.firstChild);
+    }
+    if (badge) {
+        if (trackId) {
+            const info = spawnedTracks[trackId];
+            const count = Object.values(spawnedTracks)
+                .filter(t => t.engineType === engineType)
+                .indexOf(info) + 1;
+            badge.textContent = `Controlling: ${ENGINE_DISPLAY[engineType]} ${count}`;
+            badge.style.display = 'block';
+        } else {
+            badge.textContent = `Controlling: ${ENGINE_DISPLAY[engineType]} (original)`;
+            badge.style.display = 'block';
+        }
+    }
+
+    // Highlight the active track in the sequencer grid
+    document.querySelectorAll('.seq-track.panel-focused').forEach(el =>
+        el.classList.remove('panel-focused')
+    );
+    if (trackId) {
+        document.getElementById(`seq-track-${trackId}`)?.classList.add('panel-focused');
+    }
+}
+
 // ── Track Spawner ────────────────────────────────────────────
 
 /** Display name mapping for engine types */
@@ -1138,8 +1425,20 @@ function _buildDynamicTrackRow(trackId, engineType) {
     label.className = 'seq-track-label';
 
     const nameSpan = document.createElement('span');
-    nameSpan.className = 'track-name';
+    nameSpan.className = 'track-name track-name-clickable';
     nameSpan.textContent = displayName;
+    nameSpan.title = 'Click to control this track with the instrument panel';
+    nameSpan.addEventListener('click', () => {
+        const currentTarget = activeTrackTarget[engineType];
+        if (currentTarget === trackId) {
+            // Deselect: go back to original
+            selectPanelTarget(engineType, null);
+        } else {
+            selectPanelTarget(engineType, trackId);
+            // Also switch to that engine's tab
+            selectTab(engineType);
+        }
+    });
 
     const vuMeter = document.createElement('div');
     vuMeter.className = 'vu-meter';
@@ -1208,7 +1507,78 @@ function _buildDynamicTrackRow(trackId, engineType) {
     stepsDiv.dataset.track = trackId;
 
     trackDiv.append(label, stepsDiv);
+
+    // Piano roll container for this track (trio, singer, chords only)
+    const rollWrap = document.createElement('div');
+    rollWrap.className = 'piano-roll-wrap spawned-roll-wrap';
+    rollWrap.id = `spawned-roll-${trackId}`;
+    rollWrap.style.display = 'none'; // collapsed by default
+
+    // Toggle button to expand/collapse piano roll
+    const rollToggle = document.createElement('button');
+    rollToggle.className = 'btn-toggle-roll';
+    rollToggle.textContent = '\u25BC'; // down arrow
+    rollToggle.title = 'Toggle piano roll';
+    rollToggle.addEventListener('click', () => {
+        const visible = rollWrap.style.display !== 'none';
+        rollWrap.style.display = visible ? 'none' : 'block';
+        rollToggle.textContent = visible ? '\u25BC' : '\u25B2';
+    });
+
+    // Automation container
+    const autoSection = document.createElement('div');
+    autoSection.className = 'automation-section spawned-auto-section';
+    autoSection.id = `spawned-auto-${trackId}`;
+    autoSection.style.display = 'none'; // collapsed by default
+
+    const autoTitle = document.createElement('div');
+    autoTitle.className = 'automation-section-title';
+    autoTitle.textContent = 'Automation ';
+    const clearAutoBtn = document.createElement('button');
+    clearAutoBtn.textContent = 'Clear';
+    clearAutoBtn.addEventListener('click', () => {
+        sequencer.clearTrackAutomation(trackId);
+        const lanes = spawnedAutoLanes[trackId];
+        if (lanes) {
+            for (const param in lanes) lanes[param].clear();
+        }
+        autoSave();
+    });
+    autoTitle.appendChild(clearAutoBtn);
+
+    const autoToggle = document.createElement('button');
+    autoToggle.className = 'btn-toggle-auto';
+    autoToggle.textContent = 'Auto';
+    autoToggle.title = 'Toggle automation lanes';
+    autoToggle.addEventListener('click', () => {
+        const visible = autoSection.style.display !== 'none';
+        autoSection.style.display = visible ? 'none' : 'block';
+    });
+
+    autoSection.insertBefore(autoTitle, autoSection.firstChild);
+
+    // Only add roll toggle & auto toggle for engine types that support them
+    const rollEngines = ['trio', 'singer', 'chords'];
+    const autoEngines = ['trio', 'singer', 'chords', 'gesture'];
+    if (rollEngines.includes(engineType)) label.insertBefore(rollToggle, removeBtn);
+    if (autoEngines.includes(engineType)) label.insertBefore(autoToggle, removeBtn);
+
+    // Wrapper for expanded editors below the grid row
+    const editorsDiv = document.createElement('div');
+    editorsDiv.className = 'spawned-editors';
+    editorsDiv.id = `spawned-editors-${trackId}`;
+    editorsDiv.append(rollWrap, autoSection);
+
+    trackDiv.appendChild(editorsDiv);
     container.appendChild(trackDiv);
+
+    // Create piano roll & automation lanes after DOM is in place
+    if (rollEngines.includes(engineType)) {
+        createSpawnedPianoRoll(trackId, engineType, rollWrap);
+    }
+    if (autoEngines.includes(engineType)) {
+        createSpawnedAutoLanes(trackId, engineType, autoSection);
+    }
 }
 
 /**
@@ -1220,6 +1590,9 @@ function removeSpawnedTrack(trackId) {
 
     // Remove from sequencer
     sequencer.removeDynamicTrack(trackId);
+
+    // Cleanup piano rolls and automation lanes
+    cleanupSpawnedEditors(trackId);
 
     // Destroy audio
     trackSpawner.destroy(trackId, info.node);
@@ -1293,6 +1666,7 @@ function setupKeyboard() {
                     document.getElementById('btn-play').classList.remove('playing');
                     clearStepHighlights();
                     for (const name in pianoRolls) pianoRolls[name].clearHighlight();
+                    for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].clearHighlight();
                     for (const track in autoLanes) {
                         for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
                     }
@@ -1320,12 +1694,240 @@ function setupKeyboard() {
                     console.log('[fruityboofs] Quick-saved');
                 }
                 break;
+            case 'KeyZ':
+                if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                        performRedo();
+                    } else {
+                        performUndo();
+                    }
+                }
+                break;
+            case 'KeyY':
+                if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    performRedo();
+                }
+                break;
         }
     });
 }
 
 function selectTab(instrument) {
     document.querySelector(`.inst-tab[data-instrument="${instrument}"]`)?.click();
+}
+
+// ── Arrangement View ─────────────────────────────────────────
+
+function initArrangement() {
+    const container = document.getElementById('arrangement-container');
+    if (!container) return;
+
+    arrangementView = new ArrangementView({
+        container,
+        patterns: sequencer.getPatterns(),
+        onChange(arr) {
+            if (project) project.data.arrangement = arr;
+            autoSave();
+        }
+    });
+
+    document.getElementById('btn-arr-clear')?.addEventListener('click', () => {
+        arrangementView.clear();
+    });
+
+    document.getElementById('btn-arr-play')?.addEventListener('click', () => {
+        playArrangement();
+    });
+}
+
+/** Play through the arrangement sequentially. */
+let _arrPlayback = null;
+
+function playArrangement() {
+    const arr = arrangementView?.getArrangement();
+    if (!arr || arr.length === 0) return;
+
+    // Stop any existing arrangement playback
+    stopArrangementPlayback();
+
+    let clipIdx = 0;
+    let repeatCount = 0;
+
+    function playNextClip() {
+        if (clipIdx >= arr.length) {
+            // Arrangement complete
+            stopArrangementPlayback();
+            return;
+        }
+
+        const clip = arr[clipIdx];
+        sequencer.switchToPattern(clip.patternIndex);
+        switchToCurrentPattern();
+        arrangementView.highlightClip(clipIdx);
+
+        // Unsuppress always-on engines
+        if (mixer) {
+            mixer.unsuppressAlwaysOn(ALWAYS_ON);
+            for (const trackId in spawnedTracks) {
+                if (spawnedTracks[trackId].isAlwaysOn) mixer.unsuppressChannel(trackId);
+            }
+        }
+
+        transport.play();
+        document.getElementById('btn-play').classList.add('playing');
+    }
+
+    // Listen for pattern completion (when step wraps to 0)
+    let lastStep = -1;
+    const stepWatcher = (step) => {
+        const patSteps = sequencer.getPattern().steps;
+        const wrapped = step % patSteps;
+        if (wrapped === 0 && lastStep > 0) {
+            repeatCount++;
+            const clip = arr[clipIdx];
+            if (repeatCount >= clip.repeats) {
+                repeatCount = 0;
+                clipIdx++;
+                if (clipIdx < arr.length) {
+                    transport.stop();
+                    setTimeout(() => playNextClip(), 50);
+                } else {
+                    stopArrangementPlayback();
+                }
+            }
+        }
+        lastStep = wrapped;
+    };
+
+    _arrPlayback = { stepWatcher, active: true };
+    transport.onStep((step, time) => {
+        sequencer.executeStep(step, time);
+        highlightStep(step);
+        const patSteps = sequencer.getPattern().steps;
+        const wrappedStep = step % patSteps;
+        for (const name in pianoRolls) pianoRolls[name].highlightStep(wrappedStep);
+        for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].highlightStep(wrappedStep);
+        for (const track in autoLanes) {
+            for (const param in autoLanes[track]) {
+                const lane = autoLanes[track][param];
+                lane.highlightStep(wrappedStep);
+                const vals = lane.getStepValues();
+                const val = vals[wrappedStep];
+                if (val != null) dispatchAutomation(track, param, val);
+            }
+        }
+        if (_arrPlayback?.active) stepWatcher(step);
+    });
+
+    playNextClip();
+}
+
+function stopArrangementPlayback() {
+    if (_arrPlayback) {
+        _arrPlayback.active = false;
+        _arrPlayback = null;
+    }
+    arrangementView?.clearHighlight();
+    // Re-register the normal onStep handler
+    _rebindTransportStep();
+}
+
+/** Re-bind the standard transport onStep (after arrangement playback ends). */
+function _rebindTransportStep() {
+    if (!transport) return;
+    transport.onStep((step, time) => {
+        sequencer.executeStep(step, time);
+        highlightStep(step);
+        const patSteps = sequencer.getPattern().steps;
+        const wrappedStep = step % patSteps;
+        for (const name in pianoRolls) pianoRolls[name].highlightStep(wrappedStep);
+        for (const trackId in spawnedPianoRolls) spawnedPianoRolls[trackId].highlightStep(wrappedStep);
+        for (const track in autoLanes) {
+            for (const param in autoLanes[track]) {
+                const lane = autoLanes[track][param];
+                lane.highlightStep(wrappedStep);
+                const vals = lane.getStepValues();
+                const val = vals[wrappedStep];
+                if (val != null) dispatchAutomation(track, param, val);
+            }
+        }
+    });
+}
+
+// ── Visualizer ───────────────────────────────────────────────
+
+function initVisualizer() {
+    const container = document.getElementById('visualizer-container');
+    if (!container || !mixer) return;
+
+    visualizer = new Visualizer({
+        analyser: mixer.masterAnalyser,
+        container,
+        mode: 'waveform',
+    });
+    visualizer.start();
+
+    // Mode toggle button
+    document.getElementById('btn-viz-mode')?.addEventListener('click', () => {
+        const newMode = visualizer.mode === 'waveform' ? 'spectrum' : 'waveform';
+        visualizer.setMode(newMode);
+        const btn = document.getElementById('btn-viz-mode');
+        if (btn) btn.textContent = newMode === 'waveform' ? 'Wave' : 'Spec';
+    });
+}
+
+// ── Undo/Redo ────────────────────────────────────────────────
+
+function initUndoManager() {
+    undoManager = new UndoManager(50);
+    // Push initial state
+    pushUndoState();
+}
+
+/** Capture current sequencer state for undo. */
+function pushUndoState() {
+    if (!undoManager || !sequencer) return;
+    const pat = sequencer.getPattern();
+    undoManager.push({
+        tracks: JSON.parse(JSON.stringify(pat.tracks)),
+        automation: JSON.parse(JSON.stringify(pat.automation ?? {})),
+    });
+    updateUndoButtons();
+}
+
+/** Apply an undo/redo state snapshot to the sequencer. */
+function applyUndoState(state) {
+    if (!state || !sequencer) return;
+    const pat = sequencer.getPattern();
+    pat.tracks = state.tracks;
+    pat.automation = state.automation;
+    buildStepGrid(pat.steps);
+    syncPianoRollsFromSequencer();
+    syncAutoLanesFromSequencer();
+    autoSave();
+}
+
+function performUndo() {
+    if (!undoManager) return;
+    const state = undoManager.undo();
+    if (state) applyUndoState(state);
+    updateUndoButtons();
+}
+
+function performRedo() {
+    if (!undoManager) return;
+    const state = undoManager.redo();
+    if (state) applyUndoState(state);
+    updateUndoButtons();
+}
+
+function updateUndoButtons() {
+    const undoBtn = document.getElementById('btn-undo');
+    const redoBtn = document.getElementById('btn-redo');
+    if (undoBtn) undoBtn.disabled = !undoManager?.canUndo();
+    if (redoBtn) redoBtn.disabled = !undoManager?.canRedo();
 }
 
 // ── Boot ─────────────────────────────────────────────────────
