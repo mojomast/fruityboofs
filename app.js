@@ -171,6 +171,8 @@ function initTransport() {
     });
 
     document.getElementById('btn-stop').addEventListener('click', () => {
+        // Clean up arrangement playback if active
+        if (_arrPlayback) stopArrangementPlayback();
         transport.stop();
         document.getElementById('btn-play').classList.remove('playing');
         document.getElementById('btn-pause').classList.remove('paused');
@@ -1662,6 +1664,8 @@ function setupKeyboard() {
             case 'Space':
                 e.preventDefault();
                 if (transport?.isPlaying()) {
+                    // Clean up arrangement playback if active
+                    if (_arrPlayback) stopArrangementPlayback();
                     transport.stop();
                     document.getElementById('btn-play').classList.remove('playing');
                     clearStepHighlights();
@@ -1802,6 +1806,7 @@ function playArrangement() {
     };
 
     _arrPlayback = { stepWatcher, active: true };
+    transport.clearStepCallbacks();
     transport.onStep((step, time) => {
         sequencer.executeStep(step, time);
         highlightStep(step);
@@ -1837,6 +1842,7 @@ function stopArrangementPlayback() {
 /** Re-bind the standard transport onStep (after arrangement playback ends). */
 function _rebindTransportStep() {
     if (!transport) return;
+    transport.clearStepCallbacks();
     transport.onStep((step, time) => {
         sequencer.executeStep(step, time);
         highlightStep(step);

@@ -117,6 +117,9 @@ export class Transport {
   removeBeatCallback(cb)  { this._remove(this._onBeat, cb); }
   removeBarCallback(cb)   { this._remove(this._onBar, cb); }
 
+  /** Remove all onStep callbacks (used when switching between normal / arrangement playback). */
+  clearStepCallbacks()    { this._onStep.length = 0; }
+
   // ── Core scheduler (lookahead pattern) ───────────────────
 
   /** Called every LOOKAHEAD_MS; schedules steps within the lookahead window. */
