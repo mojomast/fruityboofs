@@ -37,6 +37,7 @@ export class Transport {
     this._onStep = [];
     this._onBeat = [];
     this._onBar = [];
+    this._onStop = [];
     this._onPositionChange = [];
 
     // Bind the scheduler so we can cleanly attach/detach it
@@ -73,6 +74,7 @@ export class Transport {
     this._currentBeat = 0;
     this._currentBar = 0;
     this._firePositionChange();
+    for (const cb of this._onStop) cb();
   }
 
   pause() {
@@ -108,6 +110,7 @@ export class Transport {
   onStep(cb)           { this._onStep.push(cb); }
   onBeat(cb)           { this._onBeat.push(cb); }
   onBar(cb)            { this._onBar.push(cb); }
+  onStop(cb)           { this._onStop.push(cb); }
   onPositionChange(cb) { this._onPositionChange.push(cb); }
 
   removeStepCallback(cb)  { this._remove(this._onStep, cb); }

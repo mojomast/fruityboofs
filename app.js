@@ -8,7 +8,7 @@ import { Mixer } from './modules/mixer.js';
 import { TrioModule } from './modules/trio.js';
 import { SingerModule } from './modules/singer.js';
 import { ChordsModule } from './modules/chords.js';
-import { GestureModule } from './modules/gesture.js';
+import { GestureModule, DEFAULT_MELODY, DURATION_PRESETS, BEHAVIOR_PRESETS, BASE_PITCH } from './modules/gesture.js';
 import { PokeModule } from './modules/poke.js';
 import { Transport } from './modules/transport.js';
 import { Sequencer, CHORDS, AUTOMATION_DEFS } from './modules/sequencer.js';
@@ -16,6 +16,8 @@ import { Project } from './modules/project.js';
 import { MIDIInput } from './modules/midi-input.js';
 import { PianoRoll, trioRows, midiRows, chordRows } from './modules/piano-roll.js';
 import { AutomationLane } from './modules/automation-lane.js';
+import { GestureMelodyEditor } from './modules/gesture-melody.js';
+import { TrackSpawner, ALWAYS_ON_TYPES } from './modules/track-spawner.js';
 
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
@@ -28,8 +30,12 @@ let midi = null;
 
 const modules = {};
 const TRACK_NAMES = ['trio', 'singer', 'chords', 'gesture', 'poke'];
+const ALWAYS_ON = ['singer', 'chords', 'gesture'];
 const pianoRolls = {};  // trio, singer, chords
 const autoLanes = {};   // {track: {param: AutomationLane}}
+let gestureMelodyEditor = null;
+let trackSpawner = null;
+const spawnedTracks = {}; // trackId -> { trackId, node, gainNode, engineType, isAlwaysOn }
 
 // ── Audio init ───────────────────────────────────────────────
 
@@ -41,12 +47,12 @@ async function initAudio() {
     // Singer, Chords, and Gesture always produce sound from the moment
     // their WASM loads.  Start them silent; the sequencer / UI will
     // unmute them when the user actually triggers something.
-    const ALWAYS_ON = ['singer', 'chords', 'gesture'];
     for (const name of TRACK_NAMES) {
         gains[name] = mixer.createChannel(name, ALWAYS_ON.includes(name) ? 0 : 0.8);
         if (ALWAYS_ON.includes(name)) {
             mixer.channels[name].volume = 0.8;   // remember desired level
             mixer.channels[name].muted = true;    // mark as muted
+            mixer.channels[name].suppressed = true; // suppress until transport plays
         }
     }
 
@@ -75,9 +81,12 @@ async function initAudio() {
     initTransport();
     initSequencer();
     initPianoRolls();
+    initGestureMelodyEditor();
     initAutomationLanes();
     initProject();
     initMIDI();
+    startVuMeters();
+    initTrackSpawner();
 }
 
 // ── Transport ────────────────────────────────────────────────
@@ -116,17 +125,59 @@ function initTransport() {
     });
 
     document.getElementById('btn-play').addEventListener('click', () => {
+        // Unsuppress always-on engines when playback starts
+        if (mixer) {
+            mixer.unsuppressAlwaysOn(ALWAYS_ON);
+            for (const trackId in spawnedTracks) {
+                if (spawnedTracks[trackId].isAlwaysOn) mixer.unsuppressChannel(trackId);
+            }
+        }
         transport.play();
         document.getElementById('btn-play').classList.add('playing');
+        document.getElementById('btn-pause').classList.remove('paused');
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+        if (transport.isPlaying()) {
+            transport.pause();
+            document.getElementById('btn-pause').classList.add('paused');
+            document.getElementById('btn-play').classList.remove('playing');
+        } else {
+            if (mixer) {
+                mixer.unsuppressAlwaysOn(ALWAYS_ON);
+                for (const trackId in spawnedTracks) {
+                    if (spawnedTracks[trackId].isAlwaysOn) mixer.unsuppressChannel(trackId);
+                }
+            }
+            transport.play();
+            document.getElementById('btn-pause').classList.remove('paused');
+            document.getElementById('btn-play').classList.add('playing');
+        }
     });
 
     document.getElementById('btn-stop').addEventListener('click', () => {
         transport.stop();
         document.getElementById('btn-play').classList.remove('playing');
+        document.getElementById('btn-pause').classList.remove('paused');
         clearStepHighlights();
         for (const name in pianoRolls) pianoRolls[name].clearHighlight();
         for (const track in autoLanes) {
             for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
+        }
+    });
+
+    // Master silence callback — fires on any transport.stop()
+    // Closes trio gate, suppresses always-on engines (original + dynamic)
+    transport.onStop(() => {
+        if (sequencer) sequencer.silenceAll();
+        if (mixer) {
+            mixer.suppressAlwaysOn(ALWAYS_ON);
+            // Also suppress dynamic always-on tracks
+            for (const trackId in spawnedTracks) {
+                if (spawnedTracks[trackId].isAlwaysOn) {
+                    mixer.suppressChannel(trackId);
+                }
+            }
         }
     });
 
@@ -184,34 +235,44 @@ function initSequencer() {
         syncPianoRollsFromSequencer();
         autoSave();
     });
+
+    initPatternBar();
 }
 
 function buildStepGrid(stepCount) {
+    // Original tracks
     for (const track of TRACK_NAMES) {
-        const container = document.querySelector(
-            `.seq-track-steps[data-track="${track}"]`
-        );
-        container.innerHTML = '';
-        for (let i = 0; i < stepCount; i++) {
-            const cell = document.createElement('div');
-            cell.className = 'seq-step';
-            cell.dataset.step = i;
-            if (i % 4 === 0) cell.classList.add('beat-start');
+        _buildStepGridForTrack(track, stepCount);
+    }
+    // Dynamic tracks
+    for (const trackId in spawnedTracks) {
+        _buildStepGridForTrack(trackId, stepCount);
+    }
+}
 
-            // Check if step already has data
-            const data = sequencer.getStepData(track, i);
-            if (data != null) cell.classList.add('active');
+function _buildStepGridForTrack(track, stepCount) {
+    const container = document.querySelector(
+        `.seq-track-steps[data-track="${track}"]`
+    );
+    if (!container) return;
+    container.innerHTML = '';
+    for (let i = 0; i < stepCount; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'seq-step';
+        cell.dataset.step = i;
+        if (i % 4 === 0) cell.classList.add('beat-start');
 
-            cell.addEventListener('click', () => {
-                sequencer.toggleStep(track, i);
-                cell.classList.toggle('active');
-                // Sync piano roll when toggling via step grid
-                syncPianoRollsFromSequencer();
-                autoSave();
-            });
+        const data = sequencer.getStepData(track, i);
+        if (data != null) cell.classList.add('active');
 
-            container.appendChild(cell);
-        }
+        cell.addEventListener('click', () => {
+            sequencer.toggleStep(track, i);
+            cell.classList.toggle('active');
+            syncPianoRollsFromSequencer();
+            autoSave();
+        });
+
+        container.appendChild(cell);
     }
 }
 
@@ -219,11 +280,38 @@ function rebuildStepGrid(count) {
     // Create a new pattern with the right size, preserving data where possible
     const old = sequencer.getPattern();
     const fresh = sequencer.createPattern(old.name, count);
+    fresh.id = old.id; // preserve identity
+
+    // Copy original track data
     for (const track of TRACK_NAMES) {
         for (let i = 0; i < count && i < old.steps; i++) {
             fresh.tracks[track][i] = old.tracks[track][i];
         }
     }
+
+    // Copy dynamic track data
+    for (const trackId in spawnedTracks) {
+        fresh.tracks[trackId] = new Array(count).fill(null);
+        if (old.tracks[trackId]) {
+            for (let i = 0; i < count && i < old.steps; i++) {
+                fresh.tracks[trackId][i] = old.tracks[trackId][i];
+            }
+        }
+    }
+
+    // Preserve automation data (all tracks)
+    if (old.automation) {
+        for (const track in old.automation) {
+            if (!fresh.automation[track]) fresh.automation[track] = {};
+            for (const param in old.automation[track]) {
+                fresh.automation[track][param] = old.automation[track][param] ?? [];
+            }
+        }
+    }
+
+    // Replace in patterns array
+    const idx = sequencer.getCurrentIndex();
+    sequencer.getPatterns()[idx] = fresh;
     sequencer.setPattern(fresh);
     buildStepGrid(count);
     // Resize piano rolls
@@ -239,9 +327,18 @@ function highlightStep(step) {
     document.querySelectorAll('.seq-step.current').forEach(el =>
         el.classList.remove('current')
     );
+    // Original tracks
     for (const track of TRACK_NAMES) {
         const container = document.querySelector(
             `.seq-track-steps[data-track="${track}"]`
+        );
+        const cell = container?.children[step];
+        if (cell) cell.classList.add('current');
+    }
+    // Dynamic tracks
+    for (const trackId in spawnedTracks) {
+        const container = document.querySelector(
+            `.seq-track-steps[data-track="${trackId}"]`
         );
         const cell = container?.children[step];
         if (cell) cell.classList.add('current');
@@ -252,6 +349,83 @@ function clearStepHighlights() {
     document.querySelectorAll('.seq-step.current').forEach(el =>
         el.classList.remove('current')
     );
+}
+
+// ── Pattern Management ──────────────────────────────────────
+
+function initPatternBar() {
+    refreshPatternSlots();
+
+    document.getElementById('btn-new-pattern')?.addEventListener('click', () => {
+        const idx = sequencer.addPattern();
+        sequencer.switchToPattern(idx);
+        switchToCurrentPattern();
+        autoSave();
+    });
+
+    document.getElementById('btn-dup-pattern')?.addEventListener('click', () => {
+        const idx = sequencer.duplicatePattern();
+        sequencer.switchToPattern(idx);
+        switchToCurrentPattern();
+        autoSave();
+    });
+
+    document.getElementById('btn-del-pattern')?.addEventListener('click', () => {
+        if (sequencer.getPatterns().length <= 1) return;
+        if (!confirm('Delete this pattern?')) return;
+        sequencer.deletePattern(sequencer.getCurrentIndex());
+        switchToCurrentPattern();
+        autoSave();
+    });
+}
+
+/** Rebuild the pattern slot buttons from sequencer state. */
+function refreshPatternSlots() {
+    const container = document.getElementById('pattern-slots');
+    if (!container) return;
+    container.innerHTML = '';
+    const patterns = sequencer.getPatterns();
+    const currentIdx = sequencer.getCurrentIndex();
+
+    patterns.forEach((pat, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'pattern-slot' + (i === currentIdx ? ' active' : '');
+        btn.textContent = pat.name;
+        btn.title = `Switch to ${pat.name}`;
+        btn.addEventListener('click', () => {
+            sequencer.switchToPattern(i);
+            switchToCurrentPattern();
+            autoSave();
+        });
+        // Double-click to rename
+        btn.addEventListener('dblclick', () => {
+            const newName = prompt('Rename pattern:', pat.name);
+            if (newName && newName.trim()) {
+                sequencer.renamePattern(i, newName.trim());
+                refreshPatternSlots();
+                autoSave();
+            }
+        });
+        container.appendChild(btn);
+    });
+}
+
+/** After switching patterns, rebuild everything to reflect the new current pattern. */
+function switchToCurrentPattern() {
+    const pat = sequencer.getPattern();
+    const count = pat.steps;
+    document.getElementById('step-count-select').value = count;
+    if (transport) transport.setStepCount(count);
+    buildStepGrid(count);
+    // Resize and sync piano rolls
+    for (const name in pianoRolls) pianoRolls[name].setSteps(count);
+    syncPianoRollsFromSequencer();
+    // Resize and sync automation lanes
+    for (const track in autoLanes) {
+        for (const param in autoLanes[track]) autoLanes[track][param].setSteps(count);
+    }
+    syncAutoLanesFromSequencer();
+    refreshPatternSlots();
 }
 
 // ── Piano Rolls ──────────────────────────────────────────────
@@ -359,6 +533,58 @@ function syncStepGridCell(track, step) {
     if (!cell) return;
     const data = sequencer.getStepData(track, step);
     cell.classList.toggle('active', data != null);
+}
+
+// ── Gesture Melody Editor ────────────────────────────────────
+
+function initGestureMelodyEditor() {
+    const cs = getComputedStyle(document.documentElement);
+    const gestureColor = cs.getPropertyValue('--gesture-color').trim() || '#dd44ff';
+    const wrap = document.getElementById('gesture-melody-wrap');
+    if (!wrap) return;
+
+    gestureMelodyEditor = new GestureMelodyEditor({
+        container: wrap,
+        melody: modules.gesture?.getMelody() ?? DEFAULT_MELODY,
+        color: gestureColor,
+        onChange(melody) {
+            if (modules.gesture) modules.gesture.setMelody(melody);
+            autoSave();
+        }
+    });
+
+    // Toolbar: Add Note
+    document.getElementById('btn-gesture-add-note')?.addEventListener('click', () => {
+        const durIdx = +document.getElementById('gesture-dur-select').value;
+        const bhvr = +document.getElementById('gesture-bhvr-select').value;
+        const dur = DURATION_PRESETS[durIdx] ?? DURATION_PRESETS[1];
+        gestureMelodyEditor.addNote(BASE_PITCH, dur.num, dur.den, bhvr);
+    });
+
+    // Toolbar: Remove Note
+    document.getElementById('btn-gesture-remove-note')?.addEventListener('click', () => {
+        gestureMelodyEditor.removeLastNote();
+    });
+
+    // Toolbar: Reset to Tom's Diner
+    document.getElementById('btn-gesture-reset')?.addEventListener('click', () => {
+        if (modules.gesture) modules.gesture.resetMelody();
+        gestureMelodyEditor.loadMelody(DEFAULT_MELODY);
+        autoSave();
+    });
+
+    // Toolbar: Duration change for selected note
+    document.getElementById('gesture-dur-select')?.addEventListener('change', (e) => {
+        const durIdx = +e.target.value;
+        const dur = DURATION_PRESETS[durIdx] ?? DURATION_PRESETS[1];
+        gestureMelodyEditor.setSelectedDuration(dur.num, dur.den);
+    });
+
+    // Toolbar: Behavior change for selected note
+    document.getElementById('gesture-bhvr-select')?.addEventListener('change', (e) => {
+        const bhvr = +e.target.value;
+        gestureMelodyEditor.setSelectedBehavior(bhvr);
+    });
 }
 
 // ── Automation Lanes ─────────────────────────────────────────
@@ -515,8 +741,9 @@ function syncProjectState() {
     project.setMasterVolume(+document.getElementById('master-volume').value);
     project.setName(document.getElementById('project-name').value);
 
-    // Sync channel volumes/mutes
-    for (const name of TRACK_NAMES) {
+    // Sync channel volumes/mutes (original + dynamic)
+    const allNames = [...TRACK_NAMES, ...Object.keys(spawnedTracks)];
+    for (const name of allNames) {
         const ch = mixer?.channels[name];
         if (ch) {
             project.setChannelVolume(name, ch.volume);
@@ -524,8 +751,16 @@ function syncProjectState() {
         }
     }
 
-    // Sync pattern data
-    project.setPatterns([sequencer.toJSON()]);
+    // Sync pattern data (all patterns + dynamic track metadata)
+    const seqData = sequencer.toJSONAll();
+    project.setPatterns(seqData.patterns);
+    project.setCurrentPatternIndex(seqData.currentIndex);
+    project.data.dynamicTracks = seqData.dynamicTracks;
+
+    // Sync gesture melody
+    if (modules.gesture) {
+        project.data.gestureMelody = modules.gesture.getMelody();
+    }
 }
 
 function applyProjectData(data) {
@@ -569,20 +804,82 @@ function applyProjectData(data) {
 
     // Patterns
     if (data.patterns?.length > 0) {
-        const pat = data.patterns[0];
-        sequencer.fromJSON(pat);
-        const count = sequencer.getPattern().steps;
-        document.getElementById('step-count-select').value = count;
-        if (transport) transport.setStepCount(count);
-        buildStepGrid(count);
-        // Sync piano rolls to loaded pattern
-        for (const name in pianoRolls) pianoRolls[name].setSteps(count);
-        syncPianoRollsFromSequencer();
-        // Sync automation lanes
-        for (const track in autoLanes) {
-            for (const param in autoLanes[track]) autoLanes[track][param].setSteps(count);
+        // Multi-pattern load
+        sequencer.fromJSONAll({
+            patterns: data.patterns,
+            currentIndex: data.currentPatternIndex ?? 0,
+        });
+        switchToCurrentPattern();
+    }
+
+    // Gesture melody
+    if (data.gestureMelody?.length > 0) {
+        if (modules.gesture) modules.gesture.setMelody(data.gestureMelody);
+        if (gestureMelodyEditor) gestureMelodyEditor.loadMelody(data.gestureMelody);
+    }
+
+    // Restore dynamic tracks (async, fire-and-forget)
+    if (data.dynamicTracks?.length > 0 && trackSpawner) {
+        _restoreDynamicTracks(data);
+    }
+}
+
+async function _restoreDynamicTracks(data) {
+    // Remove all existing spawned tracks first
+    for (const trackId of Object.keys(spawnedTracks)) {
+        removeSpawnedTrack(trackId);
+    }
+
+    // Spawn each saved dynamic track
+    for (const dt of data.dynamicTracks) {
+        try {
+            const result = await trackSpawner.spawn(dt.engineType);
+            // The trackSpawner generates new IDs, but we need the original ID
+            // to match saved pattern data. Re-map if needed.
+            const newId = result.trackId;
+            const oldId = dt.trackId;
+
+            spawnedTracks[newId] = result;
+            sequencer.addDynamicTrack(newId, dt.engineType, result.node);
+            _buildDynamicTrackRow(newId, dt.engineType);
+            _buildStepGridForTrack(newId, sequencer.getPattern().steps);
+
+            // Copy pattern data from old ID to new ID if they differ
+            if (oldId !== newId) {
+                for (const pat of sequencer.getPatterns()) {
+                    if (pat.tracks[oldId]) {
+                        pat.tracks[newId] = pat.tracks[oldId];
+                        delete pat.tracks[oldId];
+                    }
+                    if (pat.automation?.[oldId]) {
+                        pat.automation[newId] = pat.automation[oldId];
+                        delete pat.automation[oldId];
+                    }
+                }
+            }
+
+            // Restore volume and mute
+            if (data.channelVolumes?.[oldId] != null && mixer) {
+                mixer.setChannelVolume(newId, data.channelVolumes[oldId]);
+                const slider = document.querySelector(`.vol-slider[data-module="${newId}"]`);
+                if (slider) slider.value = data.channelVolumes[oldId];
+            }
+            if (data.channelMutes?.[oldId] && mixer) {
+                if (!mixer.isMuted(newId)) mixer.toggleMute(newId);
+                const btn = document.querySelector(`.btn-mute[data-module="${newId}"]`);
+                if (btn) btn.classList.add('muted');
+            }
+
+            // Rebuild step grid to show restored data
+            _buildStepGridForTrack(newId, sequencer.getPattern().steps);
+
+            if (result.isAlwaysOn) {
+                const muteBtn = document.querySelector(`.btn-mute[data-module="${newId}"]`);
+                if (muteBtn) muteBtn.classList.add('muted');
+            }
+        } catch (err) {
+            console.error(`[fruityboofs] Failed to restore track ${dt.trackId}:`, err);
         }
-        syncAutoLanesFromSequencer();
     }
 }
 
@@ -718,6 +1015,226 @@ function setupMasterControls() {
     });
 }
 
+// ── VU Meters ────────────────────────────────────────────────
+
+function startVuMeters() {
+    function tick() {
+        if (mixer) {
+            // Original tracks
+            for (const name of TRACK_NAMES) {
+                const el = document.querySelector(`.vu-meter[data-channel="${name}"] .vu-fill`);
+                if (!el) continue;
+                const level = mixer.getChannelLevel(name);
+                const pct = Math.min(level * 100 * 2, 100);
+                el.style.height = `${pct}%`;
+            }
+            // Dynamic tracks
+            for (const trackId in spawnedTracks) {
+                const el = document.querySelector(`.vu-meter[data-channel="${trackId}"] .vu-fill`);
+                if (!el) continue;
+                const level = mixer.getChannelLevel(trackId);
+                const pct = Math.min(level * 100 * 2, 100);
+                el.style.height = `${pct}%`;
+            }
+        }
+        requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+}
+
+// ── Track Spawner ────────────────────────────────────────────
+
+/** Display name mapping for engine types */
+const ENGINE_DISPLAY = {
+    trio: 'Trio', singer: 'Singer', chords: 'Chords',
+    gesture: 'Gesture', poke: 'Poke',
+};
+
+function initTrackSpawner() {
+    trackSpawner = new TrackSpawner(audioContext, mixer);
+    // Mark all 5 original engine worklets as already registered
+    trackSpawner.markRegistered(TRACK_NAMES);
+
+    // Toggle add-track menu
+    const btn = document.getElementById('btn-add-track');
+    const menu = document.getElementById('add-track-menu');
+    btn?.addEventListener('click', () => {
+        menu.classList.toggle('hidden');
+    });
+
+    // Close menu on outside click
+    document.addEventListener('click', (e) => {
+        if (!btn?.contains(e.target) && !menu?.contains(e.target)) {
+            menu?.classList.add('hidden');
+        }
+    });
+
+    // Engine option buttons
+    document.querySelectorAll('.add-track-option').forEach(optBtn => {
+        optBtn.addEventListener('click', async () => {
+            const engineType = optBtn.dataset.engine;
+            menu.classList.add('hidden');
+            await spawnTrack(engineType);
+        });
+    });
+}
+
+/**
+ * Spawn a new track of the given engine type.
+ * Creates AudioWorkletNode, mixer channel, sequencer track, and DOM row.
+ */
+async function spawnTrack(engineType) {
+    if (!trackSpawner) return;
+
+    const result = await trackSpawner.spawn(engineType);
+    const { trackId, node, engineType: type, isAlwaysOn } = result;
+    spawnedTracks[trackId] = result;
+
+    // Register with sequencer
+    sequencer.addDynamicTrack(trackId, type, node);
+
+    // Build DOM row
+    _buildDynamicTrackRow(trackId, type);
+
+    // Build step grid for this track
+    _buildStepGridForTrack(trackId, sequencer.getPattern().steps);
+
+    // If always-on: suppress when transport stopped, unsuppress when playing
+    if (isAlwaysOn) {
+        if (transport?.isPlaying()) {
+            mixer.unsuppressChannel(trackId);
+        } else {
+            mixer.suppressChannel(trackId);
+        }
+        const muteBtn = document.querySelector(`.btn-mute[data-module="${trackId}"]`);
+        if (muteBtn) muteBtn.classList.add('muted');
+    }
+
+    autoSave();
+    console.log(`[fruityboofs] Spawned track: ${trackId} (${type})`);
+    return trackId;
+}
+
+/**
+ * Build a sequencer grid row for a dynamically spawned track.
+ */
+function _buildDynamicTrackRow(trackId, engineType) {
+    const container = document.getElementById('dynamic-tracks');
+    if (!container) return;
+
+    // Count how many tracks of this type exist to make a display name
+    const typeCount = Object.values(spawnedTracks)
+        .filter(t => t.engineType === engineType).length;
+    const displayName = `${ENGINE_DISPLAY[engineType]} ${typeCount}`;
+
+    const trackDiv = document.createElement('div');
+    trackDiv.className = `seq-track dynamic-track`;
+    trackDiv.dataset.track = trackId;
+    trackDiv.dataset.engine = engineType;
+    trackDiv.id = `seq-track-${trackId}`;
+
+    // Label area
+    const label = document.createElement('div');
+    label.className = 'seq-track-label';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'track-name';
+    nameSpan.textContent = displayName;
+
+    const vuMeter = document.createElement('div');
+    vuMeter.className = 'vu-meter';
+    vuMeter.dataset.channel = trackId;
+    const vuFill = document.createElement('div');
+    vuFill.className = 'vu-fill';
+    vuMeter.appendChild(vuFill);
+
+    const muteBtn = document.createElement('button');
+    muteBtn.className = 'btn-mute';
+    muteBtn.dataset.module = trackId;
+    muteBtn.textContent = 'M';
+    muteBtn.addEventListener('click', () => {
+        if (!mixer) return;
+        const muted = mixer.toggleMute(trackId);
+        muteBtn.classList.toggle('muted', muted);
+        autoSave();
+    });
+
+    const soloBtn = document.createElement('button');
+    soloBtn.className = 'btn-solo';
+    soloBtn.dataset.module = trackId;
+    soloBtn.textContent = 'S';
+    soloBtn.addEventListener('click', () => {
+        if (!mixer) return;
+        const isSoloed = soloBtn.classList.toggle('soloed');
+        const allNames = [...TRACK_NAMES, ...Object.keys(spawnedTracks)];
+        for (const name of allNames) {
+            if (isSoloed) {
+                if (name !== trackId && !mixer.isMuted(name)) mixer.toggleMute(name);
+                if (name === trackId && mixer.isMuted(name)) mixer.toggleMute(name);
+            } else {
+                if (mixer.isMuted(name)) mixer.toggleMute(name);
+            }
+            const mb = document.querySelector(`.btn-mute[data-module="${name}"]`);
+            if (mb) mb.classList.toggle('muted', mixer.isMuted(name));
+        }
+    });
+
+    const volSlider = document.createElement('input');
+    volSlider.type = 'range';
+    volSlider.className = 'vol-slider';
+    volSlider.dataset.module = trackId;
+    volSlider.min = '0';
+    volSlider.max = '1';
+    volSlider.step = '0.01';
+    volSlider.value = '0.8';
+    volSlider.addEventListener('input', (e) => {
+        if (mixer) mixer.setChannelVolume(trackId, +e.target.value);
+        autoSave();
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'btn-remove-track';
+    removeBtn.textContent = 'X';
+    removeBtn.title = 'Remove this track';
+    removeBtn.addEventListener('click', () => {
+        removeSpawnedTrack(trackId);
+    });
+
+    label.append(nameSpan, vuMeter, muteBtn, soloBtn, volSlider, removeBtn);
+
+    // Steps area
+    const stepsDiv = document.createElement('div');
+    stepsDiv.className = 'seq-track-steps';
+    stepsDiv.dataset.track = trackId;
+
+    trackDiv.append(label, stepsDiv);
+    container.appendChild(trackDiv);
+}
+
+/**
+ * Remove a spawned track: cleanup audio, sequencer data, and DOM.
+ */
+function removeSpawnedTrack(trackId) {
+    const info = spawnedTracks[trackId];
+    if (!info) return;
+
+    // Remove from sequencer
+    sequencer.removeDynamicTrack(trackId);
+
+    // Destroy audio
+    trackSpawner.destroy(trackId, info.node);
+
+    // Remove from registry
+    delete spawnedTracks[trackId];
+
+    // Remove DOM row
+    const row = document.getElementById(`seq-track-${trackId}`);
+    if (row) row.remove();
+
+    autoSave();
+    console.log(`[fruityboofs] Removed track: ${trackId}`);
+}
+
 function setupTrackControls() {
     // Mute buttons
     document.querySelectorAll('.btn-mute').forEach(btn => {
@@ -736,8 +1253,9 @@ function setupTrackControls() {
             const mod = btn.dataset.module;
             if (!mixer) return;
             const isSoloed = btn.classList.toggle('soloed');
-            // Solo: mute everything except this track
-            for (const name of TRACK_NAMES) {
+            // Solo: mute everything except this track (including dynamic tracks)
+            const allNames = [...TRACK_NAMES, ...Object.keys(spawnedTracks)];
+            for (const name of allNames) {
                 if (isSoloed) {
                     if (name !== mod && !mixer.isMuted(name)) mixer.toggleMute(name);
                     if (name === mod && mixer.isMuted(name)) mixer.toggleMute(name);
@@ -779,6 +1297,12 @@ function setupKeyboard() {
                         for (const param in autoLanes[track]) autoLanes[track][param].clearHighlight();
                     }
                 } else {
+                    if (mixer) {
+                        mixer.unsuppressAlwaysOn(ALWAYS_ON);
+                        for (const trackId in spawnedTracks) {
+                            if (spawnedTracks[trackId].isAlwaysOn) mixer.unsuppressChannel(trackId);
+                        }
+                    }
                     transport?.play();
                     document.getElementById('btn-play').classList.add('playing');
                 }

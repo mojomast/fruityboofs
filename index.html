@@ -28,6 +28,7 @@
     <div class="bar-center">
       <label class="transport-field">BPM <input type="number" id="bpm-input" min="40" max="200" value="120"></label>
       <button id="btn-play" aria-label="Play">&#9654;</button>
+      <button id="btn-pause" aria-label="Pause">&#10074;&#10074;</button>
       <button id="btn-stop" aria-label="Stop">&#9632;</button>
       <span id="position-display">1.1.1</span>
       <label class="transport-field">Steps
@@ -52,30 +53,50 @@
   <!-- Step Sequencer -->
   <section id="sequencer-section">
     <div id="sequencer-toolbar">
-      <button id="btn-clear-pattern" title="Clear all steps">Clear</button>
-      <button id="btn-randomize" title="Randomize poke pattern">Random Poke</button>
-      <span id="pattern-name-display">Pattern 1</span>
+      <div id="pattern-bar">
+        <div id="pattern-slots"></div>
+        <button id="btn-new-pattern" title="Create new pattern">+</button>
+        <button id="btn-dup-pattern" title="Duplicate current pattern">Dup</button>
+        <button id="btn-del-pattern" title="Delete current pattern">Del</button>
+      </div>
+      <div id="sequencer-actions">
+        <button id="btn-clear-pattern" title="Clear all steps">Clear</button>
+        <button id="btn-randomize" title="Randomize poke pattern">Random Poke</button>
+      </div>
     </div>
     <div id="sequencer-grid">
       <div class="seq-track seq-track-trio" data-track="trio">
-        <div class="seq-track-label"><span class="track-name">Trio</span><button class="btn-mute" data-module="trio">M</button><button class="btn-solo" data-module="trio">S</button><input type="range" class="vol-slider" data-module="trio" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-label"><span class="track-name">Trio</span><div class="vu-meter" data-channel="trio"><div class="vu-fill"></div></div><button class="btn-mute" data-module="trio">M</button><button class="btn-solo" data-module="trio">S</button><input type="range" class="vol-slider" data-module="trio" min="0" max="1" step="0.01" value="0.8"></div>
         <div class="seq-track-steps" data-track="trio"></div>
       </div>
       <div class="seq-track seq-track-singer" data-track="singer">
-        <div class="seq-track-label"><span class="track-name">Singer</span><button class="btn-mute" data-module="singer">M</button><button class="btn-solo" data-module="singer">S</button><input type="range" class="vol-slider" data-module="singer" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-label"><span class="track-name">Singer</span><div class="vu-meter" data-channel="singer"><div class="vu-fill"></div></div><button class="btn-mute" data-module="singer">M</button><button class="btn-solo" data-module="singer">S</button><input type="range" class="vol-slider" data-module="singer" min="0" max="1" step="0.01" value="0.8"></div>
         <div class="seq-track-steps" data-track="singer"></div>
       </div>
       <div class="seq-track seq-track-chords" data-track="chords">
-        <div class="seq-track-label"><span class="track-name">Chords</span><button class="btn-mute" data-module="chords">M</button><button class="btn-solo" data-module="chords">S</button><input type="range" class="vol-slider" data-module="chords" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-label"><span class="track-name">Chords</span><div class="vu-meter" data-channel="chords"><div class="vu-fill"></div></div><button class="btn-mute" data-module="chords">M</button><button class="btn-solo" data-module="chords">S</button><input type="range" class="vol-slider" data-module="chords" min="0" max="1" step="0.01" value="0.8"></div>
         <div class="seq-track-steps" data-track="chords"></div>
       </div>
       <div class="seq-track seq-track-gesture" data-track="gesture">
-        <div class="seq-track-label"><span class="track-name">Gesture</span><button class="btn-mute" data-module="gesture">M</button><button class="btn-solo" data-module="gesture">S</button><input type="range" class="vol-slider" data-module="gesture" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-label"><span class="track-name">Gesture</span><div class="vu-meter" data-channel="gesture"><div class="vu-fill"></div></div><button class="btn-mute" data-module="gesture">M</button><button class="btn-solo" data-module="gesture">S</button><input type="range" class="vol-slider" data-module="gesture" min="0" max="1" step="0.01" value="0.8"></div>
         <div class="seq-track-steps" data-track="gesture"></div>
       </div>
       <div class="seq-track seq-track-poke" data-track="poke">
-        <div class="seq-track-label"><span class="track-name">Poke</span><button class="btn-mute" data-module="poke">M</button><button class="btn-solo" data-module="poke">S</button><input type="range" class="vol-slider" data-module="poke" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-label"><span class="track-name">Poke</span><div class="vu-meter" data-channel="poke"><div class="vu-fill"></div></div><button class="btn-mute" data-module="poke">M</button><button class="btn-solo" data-module="poke">S</button><input type="range" class="vol-slider" data-module="poke" min="0" max="1" step="0.01" value="0.8"></div>
         <div class="seq-track-steps" data-track="poke"></div>
+      </div>
+      <!-- Dynamic tracks get inserted here by JS -->
+      <div id="dynamic-tracks"></div>
+    </div>
+    <!-- Add Track Button -->
+    <div id="add-track-bar">
+      <button id="btn-add-track" title="Add a new instrument track">+ Add Track</button>
+      <div id="add-track-menu" class="hidden">
+        <button class="add-track-option" data-engine="trio">+ Trio</button>
+        <button class="add-track-option" data-engine="singer">+ Singer</button>
+        <button class="add-track-option" data-engine="chords">+ Chords</button>
+        <button class="add-track-option" data-engine="gesture">+ Gesture</button>
+        <button class="add-track-option" data-engine="poke">+ Poke</button>
       </div>
     </div>
   </section>
@@ -165,11 +186,44 @@
     </div>
 
     <div id="panel-gesture" class="inst-panel">
-      <div class="slider-row"><label>Tempo</label><input type="range" id="gesture-tempo" min="40" max="200" step="1" value="100"><output id="gesture-tempo-val">100 BPM</output></div>
-      <p class="hint">Gesture shapes the vocal timing — a synth performing "Tom's Diner" in real-time.</p>
-      <div class="automation-section">
-        <div class="automation-section-title">Tempo Automation <button id="btn-clear-auto-gesture">Clear</button></div>
-        <div id="gesture-auto-tempo" class="automation-lane-wrap"></div>
+      <div class="panel-split">
+        <div class="panel-left">
+          <div class="slider-row"><label>Tempo</label><input type="range" id="gesture-tempo" min="40" max="200" step="1" value="100"><output id="gesture-tempo-val">100 BPM</output></div>
+          <p class="hint">Gesture shapes vocal timing — edit the melody below to change what it sings.</p>
+          <div class="gesture-melody-toolbar">
+            <button id="btn-gesture-add-note">+ Note</button>
+            <button id="btn-gesture-remove-note">- Note</button>
+            <button id="btn-gesture-reset">Reset (Tom's Diner)</button>
+            <label>Dur:
+              <select id="gesture-dur-select">
+                <option value="0">1/4</option>
+                <option value="1" selected>1/2</option>
+                <option value="2">3/4</option>
+                <option value="3">1</option>
+              </select>
+            </label>
+            <label>Gliss:
+              <select id="gesture-bhvr-select">
+                <option value="0">Step</option>
+                <option value="1">Linear</option>
+                <option value="2">Gl-Tiny</option>
+                <option value="3">Gl-Small</option>
+                <option value="4" selected>Gl-Med</option>
+                <option value="5">Gl-Large</option>
+                <option value="6">Gl-Huge</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="panel-right">
+          <h3 class="piano-roll-title">Gesture Melody</h3>
+          <div id="gesture-melody-wrap" class="piano-roll-wrap"></div>
+          <p class="hint">Click to set pitch per note. Use toolbar to add/remove notes, set duration &amp; gliss style.</p>
+          <div class="automation-section">
+            <div class="automation-section-title">Tempo Automation <button id="btn-clear-auto-gesture">Clear</button></div>
+            <div id="gesture-auto-tempo" class="automation-lane-wrap"></div>
+          </div>
+        </div>
       </div>
     </div>
 

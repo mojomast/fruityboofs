@@ -15,6 +15,7 @@ function makeDefaultData(name = 'My Project') {
     channelMutes: Object.fromEntries(DEFAULT_CHANNELS.map(ch => [ch, false])),
     patterns: [],
     currentPatternIndex: 0,
+    dynamicTracks: [],          // [{trackId, engineType}] for spawned tracks
     createdAt: now,
     updatedAt: now,
   };

@@ -183,7 +183,7 @@ html, body {
     padding: 0.2rem;
 }
 
-#btn-play, #btn-stop {
+#btn-play, #btn-stop, #btn-pause {
     width: 34px;
     height: 34px;
     border: 1px solid var(--border);
@@ -194,8 +194,10 @@ html, body {
     border-radius: 3px;
     transition: all 0.12s;
 }
-#btn-play:hover, #btn-stop:hover { background: var(--border); }
+#btn-play:hover, #btn-stop:hover, #btn-pause:hover { background: var(--border); }
 #btn-play.playing { background: var(--accent); color: #000; border-color: var(--accent); }
+#btn-pause.paused { background: var(--gesture-color); color: #000; border-color: var(--gesture-color); }
+#btn-pause { font-size: 0.7rem; letter-spacing: -1px; }
 
 #position-display {
     font-size: 0.85rem;
@@ -269,10 +271,45 @@ html, body {
 }
 #sequencer-toolbar button:hover { background: var(--border); }
 
-#pattern-name-display {
-    margin-left: auto;
+#pattern-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+#pattern-slots {
+    display: flex;
+    gap: 0.2rem;
+    overflow-x: auto;
+    min-width: 0;
+}
+
+.pattern-slot {
+    padding: 0.2rem 0.6rem;
+    background: var(--surface-2);
     color: var(--text-dim);
-    font-size: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.7rem;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.pattern-slot:hover { background: var(--border); color: var(--text); }
+.pattern-slot.active {
+    background: var(--accent-dim);
+    color: #fff;
+    border-color: var(--accent);
+}
+
+#sequencer-actions {
+    display: flex;
+    gap: 0.3rem;
+    margin-left: auto;
 }
 
 #sequencer-grid {
@@ -379,6 +416,35 @@ html, body {
     height: 4px;
     flex-shrink: 0;
 }
+
+/* ===== VU METERS ===== */
+.vu-meter {
+    width: 4px;
+    height: 20px;
+    background: #111124;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    position: relative;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.vu-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 0%;
+    background: var(--accent);
+    transition: height 0.06s linear;
+    border-radius: 1px;
+}
+
+.seq-track-trio .vu-fill { background: var(--trio-color); }
+.seq-track-singer .vu-fill { background: var(--singer-color); }
+.seq-track-chords .vu-fill { background: var(--chords-color); }
+.seq-track-gesture .vu-fill { background: var(--gesture-color); }
+.seq-track-poke .vu-fill { background: var(--poke-color); }
 
 /* ===== INSTRUMENT TABS ===== */
 #instrument-tabs {
@@ -835,6 +901,105 @@ input[type="range"]::-moz-range-thumb {
     .seq-step { width: 28px; min-width: 28px; height: 28px; }
 }
 
+/* ===== ADD TRACK BAR ===== */
+#add-track-bar {
+    position: relative;
+    padding: 0.3rem 0.75rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+
+#btn-add-track {
+    background: var(--surface-2);
+    color: var(--text-dim);
+    border: 1px dashed var(--border);
+    padding: 0.3rem 0.75rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.15s;
+}
+#btn-add-track:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: rgba(0, 212, 170, 0.05);
+}
+
+#add-track-menu {
+    position: absolute;
+    top: 100%;
+    left: 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.3rem;
+    display: flex;
+    gap: 0.25rem;
+    z-index: 50;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+}
+
+.add-track-option {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 0.3rem 0.6rem;
+    font-family: inherit;
+    font-size: 0.7rem;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.12s;
+    white-space: nowrap;
+}
+.add-track-option:hover { background: var(--border); }
+.add-track-option[data-engine="trio"]:hover { color: var(--trio-color); border-color: var(--trio-color); }
+.add-track-option[data-engine="singer"]:hover { color: var(--singer-color); border-color: var(--singer-color); }
+.add-track-option[data-engine="chords"]:hover { color: var(--chords-color); border-color: var(--chords-color); }
+.add-track-option[data-engine="gesture"]:hover { color: var(--gesture-color); border-color: var(--gesture-color); }
+.add-track-option[data-engine="poke"]:hover { color: var(--poke-color); border-color: var(--poke-color); }
+
+/* ===== DYNAMIC TRACK STYLES ===== */
+.seq-track.dynamic-track .track-name { font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.seq-track.dynamic-track[data-engine="trio"] .track-name { color: var(--trio-color); }
+.seq-track.dynamic-track[data-engine="singer"] .track-name { color: var(--singer-color); }
+.seq-track.dynamic-track[data-engine="chords"] .track-name { color: var(--chords-color); }
+.seq-track.dynamic-track[data-engine="gesture"] .track-name { color: var(--gesture-color); }
+.seq-track.dynamic-track[data-engine="poke"] .track-name { color: var(--poke-color); }
+
+.seq-track.dynamic-track[data-engine="trio"] .seq-step.active { background: var(--trio-color); opacity: 0.85; }
+.seq-track.dynamic-track[data-engine="singer"] .seq-step.active { background: var(--singer-color); opacity: 0.85; }
+.seq-track.dynamic-track[data-engine="chords"] .seq-step.active { background: var(--chords-color); opacity: 0.85; }
+.seq-track.dynamic-track[data-engine="gesture"] .seq-step.active { background: var(--gesture-color); opacity: 0.85; }
+.seq-track.dynamic-track[data-engine="poke"] .seq-step.active { background: var(--poke-color); opacity: 0.85; }
+
+.seq-track.dynamic-track[data-engine="trio"] .vu-fill { background: var(--trio-color); }
+.seq-track.dynamic-track[data-engine="singer"] .vu-fill { background: var(--singer-color); }
+.seq-track.dynamic-track[data-engine="chords"] .vu-fill { background: var(--chords-color); }
+.seq-track.dynamic-track[data-engine="gesture"] .vu-fill { background: var(--gesture-color); }
+.seq-track.dynamic-track[data-engine="poke"] .vu-fill { background: var(--poke-color); }
+
+.btn-remove-track {
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--danger);
+    font-family: inherit;
+    font-size: 0.7rem;
+    font-weight: bold;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.15s;
+    flex-shrink: 0;
+    line-height: 1;
+}
+.btn-remove-track:hover {
+    background: var(--danger);
+    color: #fff;
+    border-color: var(--danger);
+}
+
 /* ===== SCROLLBAR ===== */
 ::-webkit-scrollbar {
     width: 6px;
@@ -845,4 +1010,50 @@ input[type="range"]::-moz-range-thumb {
 ::-webkit-scrollbar-thumb {
     background: var(--border);
     border-radius: 3px;
+}
+
+/* ===== GESTURE MELODY EDITOR ===== */
+.gesture-melody-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+    margin: 0.6rem 0;
+    padding: 0.4rem 0.5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+
+.gesture-melody-toolbar button {
+    padding: 0.25rem 0.5rem;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 0.75rem;
+    font-family: inherit;
+}
+
+.gesture-melody-toolbar button:hover {
+    background: var(--border);
+}
+
+.gesture-melody-toolbar label {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.gesture-melody-toolbar select {
+    padding: 0.15rem 0.3rem;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    font-size: 0.75rem;
+    font-family: inherit;
 }
