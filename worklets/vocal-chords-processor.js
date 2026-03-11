@@ -1,0 +1,39 @@
+class VocalChordsProcessor extends AudioWorkletProcessor {
+    constructor(options) {
+        super(options);
+        const wasmBytes = options.processorOptions.wasmBytes;
+        const mod = new WebAssembly.Module(wasmBytes);
+        this.wasm = new WebAssembly.Instance(mod, {});
+        this.dsp = this.wasm.exports.newdsp(sampleRate);
+        this.outptr = this.wasm.exports.alloc(128);
+        this.outbuf = new Float32Array(
+            this.wasm.exports.memory.buffer,
+            this.outptr,
+            128
+        );
+        this.port.onmessage = (event) => this.onmessage(event.data);
+    }
+
+    process(inputs, outputs, parameters) {
+        const output = outputs[0];
+        this.wasm.exports.process(this.dsp, this.outptr, 128);
+        for (let c = 0; c < output.length; ++c) {
+            const outChan = output[c];
+            for (let i = 0; i < outChan.length; ++i) {
+                outChan[i] = this.outbuf[i];
+            }
+        }
+        return true;
+    }
+
+    onmessage(event) {
+        if (event.type === "chord") {
+            let chord = event.data;
+            for (let i = 0; i < 4; i++) {
+                this.wasm.exports.set_pitch(this.dsp, i, chord[i]);
+            }
+        }
+    }
+}
+
+registerProcessor('vocal-chords', VocalChordsProcessor);

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fruity Boofs — Vocal Synthesis Workstation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Start Overlay -->
+<div id="start-overlay">
+  <div class="overlay-content">
+    <h1>FRUITY BOOFS</h1>
+    <p class="subtitle">Vocal Synthesis Workstation</p>
+    <p class="description">Five vocal synth engines — Trio, Singer, Chords, Gesture &amp; Poke — wired into a step sequencer. Shape formants, sculpt vowels, stack harmonics, and sequence everything in your browser.</p>
+    <button id="btn-start">START</button>
+    <a class="credit" href="https://pbat.ch" target="_blank" rel="noopener">pbat.ch</a>
+  </div>
+</div>
+
+<!-- Main App -->
+<div id="app" hidden>
+
+  <!-- Transport Bar -->
+  <header id="master-bar">
+    <div class="bar-left"><span class="logo">FRUITY BOOFS</span></div>
+    <div class="bar-center">
+      <label class="transport-field">BPM <input type="number" id="bpm-input" min="40" max="200" value="120"></label>
+      <button id="btn-play" aria-label="Play">&#9654;</button>
+      <button id="btn-stop" aria-label="Stop">&#9632;</button>
+      <span id="position-display">1.1.1</span>
+      <label class="transport-field">Steps
+        <select id="step-count-select">
+          <option value="16">16</option>
+          <option value="32">32</option>
+          <option value="64">64</option>
+        </select>
+      </label>
+      <span id="midi-indicator" title="MIDI activity"></span>
+    </div>
+    <div class="bar-right">
+      <label class="transport-field">Vol <input type="range" id="master-volume" min="0" max="1" step="0.01" value="0.7"></label>
+      <input type="text" id="project-name" value="My Project">
+      <button id="btn-save">Save</button>
+      <button id="btn-load">Load</button>
+      <button id="btn-export">Export</button>
+      <button id="btn-import">Import</button>
+    </div>
+  </header>
+
+  <!-- Step Sequencer -->
+  <section id="sequencer-section">
+    <div id="sequencer-toolbar">
+      <button id="btn-clear-pattern" title="Clear all steps">Clear</button>
+      <button id="btn-randomize" title="Randomize poke pattern">Random Poke</button>
+      <span id="pattern-name-display">Pattern 1</span>
+    </div>
+    <div id="sequencer-grid">
+      <div class="seq-track seq-track-trio" data-track="trio">
+        <div class="seq-track-label"><span class="track-name">Trio</span><button class="btn-mute" data-module="trio">M</button><button class="btn-solo" data-module="trio">S</button><input type="range" class="vol-slider" data-module="trio" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-steps" data-track="trio"></div>
+      </div>
+      <div class="seq-track seq-track-singer" data-track="singer">
+        <div class="seq-track-label"><span class="track-name">Singer</span><button class="btn-mute" data-module="singer">M</button><button class="btn-solo" data-module="singer">S</button><input type="range" class="vol-slider" data-module="singer" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-steps" data-track="singer"></div>
+      </div>
+      <div class="seq-track seq-track-chords" data-track="chords">
+        <div class="seq-track-label"><span class="track-name">Chords</span><button class="btn-mute" data-module="chords">M</button><button class="btn-solo" data-module="chords">S</button><input type="range" class="vol-slider" data-module="chords" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-steps" data-track="chords"></div>
+      </div>
+      <div class="seq-track seq-track-gesture" data-track="gesture">
+        <div class="seq-track-label"><span class="track-name">Gesture</span><button class="btn-mute" data-module="gesture">M</button><button class="btn-solo" data-module="gesture">S</button><input type="range" class="vol-slider" data-module="gesture" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-steps" data-track="gesture"></div>
+      </div>
+      <div class="seq-track seq-track-poke" data-track="poke">
+        <div class="seq-track-label"><span class="track-name">Poke</span><button class="btn-mute" data-module="poke">M</button><button class="btn-solo" data-module="poke">S</button><input type="range" class="vol-slider" data-module="poke" min="0" max="1" step="0.01" value="0.8"></div>
+        <div class="seq-track-steps" data-track="poke"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Instrument Tabs -->
+  <nav id="instrument-tabs">
+    <button class="inst-tab active" data-instrument="trio" id="tab-trio">Trio</button>
+    <button class="inst-tab" data-instrument="singer" id="tab-singer">Singer</button>
+    <button class="inst-tab" data-instrument="chords" id="tab-chords">Chords</button>
+    <button class="inst-tab" data-instrument="gesture" id="tab-gesture">Gesture</button>
+    <button class="inst-tab" data-instrument="poke" id="tab-poke">Poke</button>
+  </nav>
+
+  <!-- Instrument Panels -->
+  <section id="instrument-panel">
+
+    <div id="panel-trio" class="inst-panel active">
+      <canvas id="trio-canvas" class="trio-pad"></canvas>
+      <p class="hint">Touch &amp; drag to sing. X&nbsp;=&nbsp;pitch steps, Y&nbsp;=&nbsp;vocal shape.</p>
+    </div>
+
+    <div id="panel-singer" class="inst-panel">
+      <div class="singer-glottal">
+        <div class="slider-row"><label>Pitch</label><input type="range" id="singer-pitch" min="26" max="86" step="1" value="65"><output id="singer-pitch-val">65</output></div>
+        <div class="slider-row"><label>Shape</label><input type="range" id="singer-shape" min="0.1" max="0.9" step="0.001" value="0.4"><output id="singer-shape-val">0.4</output></div>
+        <div class="slider-row"><label>Aspiration</label><input type="range" id="singer-aspiration" min="0" max="1" step="0.001" value="0.03"><output id="singer-aspiration-val">0.03</output></div>
+        <div class="slider-row"><label>Noise Floor</label><input type="range" id="singer-noisefloor" min="0" max="1" step="0.001" value="0.01"><output id="singer-noisefloor-val">0.01</output></div>
+        <div class="slider-row"><label>Velum</label><input type="range" id="singer-velum" min="0" max="4" step="0.001" value="0.0"><output id="singer-velum-val">0.0</output></div>
+        <div class="slider-row"><label>Length</label><input type="range" id="singer-length" min="8" max="25" step="0.1" value="13.0"><output id="singer-length-val">13.0</output></div>
+      </div>
+      <div class="singer-regions"><h3>Vocal Tract Regions</h3><div id="region-sliders"></div></div>
+      <div class="singer-presets">
+        <h3>Presets</h3>
+        <div id="singer-preset-btns"></div>
+        <details><summary>Import / Export</summary>
+          <textarea id="singer-json" rows="4" placeholder="Paste JSON preset here..."></textarea>
+          <div class="btn-row"><button id="singer-export">Export</button><button id="singer-import">Import</button></div>
+        </details>
+      </div>
+    </div>
+
+    <div id="panel-chords" class="inst-panel">
+      <div class="slider-row"><label>Base Note</label><input type="range" id="chords-base" min="36" max="84" step="1" value="63"><output id="chords-base-val">63</output></div>
+      <div id="chord-grid" class="chord-grid"></div>
+      <p class="hint">Click chords to change the 4-voice harmony. Adjust base note to transpose.</p>
+    </div>
+
+    <div id="panel-gesture" class="inst-panel">
+      <div class="slider-row"><label>Tempo</label><input type="range" id="gesture-tempo" min="40" max="200" step="1" value="100"><output id="gesture-tempo-val">100 BPM</output></div>
+      <p class="hint">Gesture shapes the vocal timing — a synth performing "Tom's Diner" in real-time.</p>
+    </div>
+
+    <div id="panel-poke" class="inst-panel">
+      <canvas id="poke-canvas"></canvas>
+      <p class="hint">Click the face to poke it and make it laugh!</p>
+    </div>
+
+  </section>
+
+  <!-- Save / Load Dialog -->
+  <div id="save-dialog" class="dialog hidden">
+    <div class="dialog-backdrop"></div>
+    <div class="dialog-box">
+      <h2 id="save-dialog-title">Save / Load Project</h2>
+      <label>Slot Name <input type="text" id="save-slot-name"></label>
+      <ul id="save-slots-list"></ul>
+      <div class="dialog-actions">
+        <button id="btn-save-slot">Save to Slot</button>
+        <button id="btn-load-slot">Load Selected</button>
+        <button id="btn-delete-slot">Delete Selected</button>
+        <button id="btn-dialog-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
